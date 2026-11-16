@@ -5,16 +5,23 @@ import pytest
 
 from finchart_api.config import Settings
 from finchart_api.llm.claude_cli import _parse
+from finchart_api.llm.claude_vision import ClaudeVisionProvider
 from finchart_api.llm.factory import build_vision_provider
 from finchart_api.llm.gemini import GeminiProvider
 
 from .conftest import make_analysis
 
 
-def test_default_provider_is_gemini() -> None:
-    provider = build_vision_provider(Settings(_env_file=None, gemini_api_key="k"))
+def test_default_provider_is_claude_api() -> None:
+    provider = build_vision_provider(Settings(_env_file=None, anthropic_api_key="k"))
 
-    assert isinstance(provider, GeminiProvider)
+    assert isinstance(provider, ClaudeVisionProvider)
+
+
+def test_gemini_stays_selectable() -> None:
+    settings = Settings(_env_file=None, llm_provider="gemini", gemini_api_key="k")
+
+    assert isinstance(build_vision_provider(settings), GeminiProvider)
 
 
 def test_claude_cli_is_refused_in_production() -> None:
@@ -24,10 +31,10 @@ def test_claude_cli_is_refused_in_production() -> None:
         build_vision_provider(settings)
 
 
-def test_gemini_path_does_not_need_cli_module(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_path_does_not_need_cli_module(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delitem(sys.modules, "finchart_api.llm.claude_cli", raising=False)
 
-    build_vision_provider(Settings(_env_file=None, gemini_api_key="k"))
+    build_vision_provider(Settings(_env_file=None, anthropic_api_key="k"))
 
     assert "finchart_api.llm.claude_cli" not in sys.modules
 

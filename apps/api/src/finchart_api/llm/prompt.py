@@ -9,7 +9,7 @@ SYSTEM_RULES = """\
 - 화면에서 가장 비중이 큰 메인 차트 하나만 고른다.
 - 광고, 사이드바, 기사 본문, 메뉴, 보조 차트(작은 미니 차트, 하단 거래량 외 별도 패널)는 제외한다.
 - 차트 제목, 범례, 축 라벨, 출처 주석은 영역에 포함한다.
-- bbox는 [ymin, xmin, ymax, xmax] 순서이며 이미지 전체를 0~1000으로 정규화한 정수다.
+{bbox_rule}
 
 [작성 규칙]
 - 모든 텍스트는 한국어로 쓴다. 고유명사와 티커는 원문을 유지한다.
@@ -29,6 +29,22 @@ def response_schema() -> dict[str, object]:
     return ChartAnalysis.model_json_schema()
 
 
+NORMALIZED_BBOX_RULE = (
+    "- bbox는 [ymin, xmin, ymax, xmax] 순서이며 이미지 전체를 0~1000으로 정규화한 정수다."
+)
+
+
+def pixel_bbox_rule(width: int, height: int) -> str:
+    return (
+        f"- 이미지는 가로 {width}px, 세로 {height}px이다. "
+        "bbox는 [ymin, xmin, ymax, xmax] 순서의 픽셀 좌표 정수다(왼쪽 위가 0,0)."
+    )
+
+
+def build_rules(bbox_rule: str = NORMALIZED_BBOX_RULE) -> str:
+    return SYSTEM_RULES.format(bbox_rule=bbox_rule)
+
+
 def build_prompt() -> str:
     schema = json.dumps(response_schema(), ensure_ascii=False)
-    return f"{SYSTEM_RULES}\n다음 JSON 스키마에 맞는 JSON만 출력한다.\n{schema}"
+    return f"{build_rules()}\n다음 JSON 스키마에 맞는 JSON만 출력한다.\n{schema}"

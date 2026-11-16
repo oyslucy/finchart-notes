@@ -12,9 +12,9 @@ from finchart_api.domain.articles import ArticleTranslation, TranslationResult, 
 
 log = logging.getLogger("finchart.translate")
 
-# Original plus Korean roughly doubles the article's length in output tokens; a 30-page
+# Original plus Korean roughly doubles the article's length in output tokens; a 50-page
 # cap on input keeps ordinary news well under this.
-MAX_OUTPUT_TOKENS = 32_000
+MAX_OUTPUT_TOKENS = 64_000
 
 SYSTEM = """You turn a news article PDF into a bilingual reading copy for a Korean investor.
 
@@ -85,6 +85,8 @@ class ClaudeTranslator:
         )
         if message.stop_reason == "max_tokens":
             raise TranslatorError("too_long")
+        if message.stop_reason == "refusal":
+            raise TranslatorError("failed")
         text = "".join(block.text for block in message.content if block.type == "text")
         try:
             translation = ArticleTranslation.model_validate(json.loads(text))

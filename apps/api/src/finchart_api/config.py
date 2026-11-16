@@ -10,24 +10,24 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_env: Literal["development", "production"] = "development"
-    llm_provider: Literal["gemini", "claude_cli"] = "gemini"
+    llm_provider: Literal["claude_api", "gemini", "claude_cli"] = "claude_api"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_model: str | None = "gemini-3.1-flash-lite"
-    # News PDF translation (paid API); the feature is off while the key is empty.
+    # Paid Claude API: chart analysis (LLM_PROVIDER=claude_api) and news translation.
     anthropic_api_key: SecretStr = SecretStr("")
-    translate_model: str = "claude-haiku-4-5-20251001"
-    # Translations are billed per token, so they get their own, smaller daily share.
-    daily_translations_per_user: int = 10
+    vision_model: str = "claude-haiku-5-5"
+    translate_model: str = "claude-haiku-5-5"
+    # Both are billed per token, so each account gets a daily cap on each.
+    daily_translations_per_user: int = 50
     max_pdf_bytes: int = 20 * 1024 * 1024
-    max_pdf_pages: int = 30
+    max_pdf_pages: int = 50
     data_dir: Path = Path("data")
     backup_bucket: str = "finchart-backups"
     # Optional allow-list; when empty anyone may sign up.
     allowed_usernames: str = ""
-    rate_limit_per_minute: int = 10
-    # Gemini's free quota is shared by every user, so each account gets a daily share.
-    daily_analyses_per_user: int = 30
+    rate_limit_per_minute: int = 20
+    daily_analyses_per_user: int = 200
     login_attempts_per_minute: int = 10
     signups_per_ip_per_hour: int = 5
     max_upload_bytes: int = 10 * 1024 * 1024

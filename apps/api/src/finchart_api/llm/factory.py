@@ -12,6 +12,13 @@ def build_vision_provider(settings: Settings) -> VisionProvider:
 
         return ClaudeCliProvider()
 
+    if settings.llm_provider == "claude_api":
+        from finchart_api.llm.claude_vision import ClaudeVisionProvider
+
+        return ClaudeVisionProvider(
+            api_key=settings.anthropic_api_key.get_secret_value(), model=settings.vision_model
+        )
+
     from finchart_api.llm.gemini import GeminiProvider
 
     return GeminiProvider(

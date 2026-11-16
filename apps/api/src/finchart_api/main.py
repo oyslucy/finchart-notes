@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
@@ -20,6 +21,14 @@ from finchart_api.llm.factory import build_translator, build_vision_provider
 from finchart_api.telegram.bot import TelegramBot
 from finchart_api.telegram.polling import run_polling
 
+log = logging.getLogger("finchart")
+
+
+def _warn_if_open_signup(settings: Settings) -> None:
+    paid = settings.llm_provider == "claude_api" or settings.translation_enabled
+    if settings.app_env == "production" and paid and not settings.allowed_username_set:
+        log.warning("ALLOWED_USERNAMES is empty: anyone can sign up and spend the paid API")
+
 
 def create_app(
     settings: Settings | None = None,
@@ -29,6 +38,7 @@ def create_app(
     translator: Translator | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    _warn_if_open_signup(settings)
     db = Database(settings.data_dir)
     db.migrate()
     provider = provider or build_vision_provider(settings)

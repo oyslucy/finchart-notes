@@ -247,7 +247,7 @@ function TypeSection() {
         </TypeRow>
         <TypeRow spec="13 / muted">
           <span className="text-[13px] text-text-muted">
-            캔들스틱 · 2026.05 ~ 2026.10 · gemini-3.5-flash-lite
+            캔들스틱 · 2026.05 ~ 2026.10 · claude-haiku-5-5
           </span>
         </TypeRow>
         <TypeRow spec="tabular-nums">
@@ -357,7 +357,7 @@ function FieldSection() {
           placeholder="비어 있음"
           error="이름을 입력해 주세요."
         />
-        <Input label="모델" defaultValue="gemini-3.5-flash-lite" disabled />
+        <Input label="모델" defaultValue="claude-haiku-5-5" disabled />
         <Textarea label="메모" placeholder="이 차트에서 다시 볼 점을 적어 두세요." />
       </div>
     </Section>
