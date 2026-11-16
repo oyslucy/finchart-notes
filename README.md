@@ -33,7 +33,7 @@ Send the same screenshot to the bot with a `#board` tag, or tap one of your boar
 
 ## Features
 
-- **Automatic cropping:** Gemini returns the bounding box of the main chart, and Pillow crops it with a little padding. EXIF is stripped and the result is stored as WebP.
+- **Automatic cropping:** Claude returns the bounding box of the main chart, and Pillow crops it with a little padding. EXIF is stripped and the result is stored as WebP.
 - **Commentary on every card:** title, chart type, period and key takeaways, all editable.
 - **Boards:** five sector boards to start with (semiconductors, IT, batteries, bio, finance). Rename them, pin cards, and drag cards between boards (with undo).
 - **Search:** keyword search across all your cards from the home screen.
@@ -47,23 +47,23 @@ Send the same screenshot to the bot with a `#board` tag, or tap one of your boar
 | | |
 | --- | --- |
 | Web | React 19, Vite, TypeScript, Tailwind CSS v4, TanStack Query, Radix, Motion |
-| API | FastAPI on Python 3.12 (uv), SQLite, Pillow, pypdf, google-genai, anthropic |
-| Models | Charts: `gemini-3.5-flash-lite` with structured output, falling back to `gemini-3.1-flash-lite`. News: Claude Haiku 4.5 reading the PDF directly, with structured output |
+| API | FastAPI on Python 3.12 (uv), SQLite, Pillow, pypdf, anthropic (google-genai as an alternative) |
+| Models | Claude Haiku 5.5 with structured output, for both charts (pixel bounding boxes) and news (reading the PDF directly). The Gemini free tier remains as an alternative chart provider |
 | Hosting | One Oracle Cloud Always Free VM, Docker Compose, Caddy (automatic HTTPS), DuckDNS |
 | CI/CD | GitHub Actions → GHCR → SSH deploy |
 | Backups | Daily SQLite and image snapshots to Oracle Object Storage, 7 kept |
 
-## Runs (almost) for free
+## Running costs
 
-The chart side fits in free tiers: an Always Free Micro VM, the Gemini API free tier, a DuckDNS subdomain, Caddy's Let's Encrypt certificates, GHCR and GitHub Actions, and Object Storage within the Always Free allowance. Signups are open, with per-IP and per-user limits so the model quota stays within bounds.
+Everything except the model runs in free tiers: an Always Free Micro VM, a DuckDNS subdomain, Caddy's Let's Encrypt certificates, GHCR and GitHub Actions, and Object Storage within the Always Free allowance.
 
-News translation is the one paid part: it is billed per token and stays off until `ANTHROPIC_API_KEY` is set. A daily translation limit per user and a page cap keep the bill bounded.
+The Claude API is the one paid part, billed per token. A chart analysis costs about a tenth of a cent on Haiku 5.5. Daily per-user limits on analyses and translations, upload and page caps, and an allow-list of usernames keep the bill bounded. Setting `LLM_PROVIDER=gemini` moves chart analysis to the Gemini free tier.
 
 ## Local development
 
 ```bash
 # API (http://localhost:8000)
-cp .env.example apps/api/.env   # add GEMINI_API_KEY (and ANTHROPIC_API_KEY for news)
+cp .env.example apps/api/.env   # add ANTHROPIC_API_KEY
 cd apps/api && uv sync && uv run finchart-api
 
 # Web (http://localhost:5173, proxies /api to the API)

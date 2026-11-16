@@ -18,13 +18,12 @@ Oracle Cloud Always Free VM (VM.Standard.E2.1.Micro, RAM 1 GB)
                     │
        volume app_data:/data ── finchart.db (SQLite), images/<user_id>/*.webp
                     │
-                    ├──▶ Gemini API (VLM, 무료 티어)
-                    ├──▶ Claude API (뉴스 PDF 번역, 유료. 키가 없으면 꺼짐)
+                    ├──▶ Claude API (차트 분석과 뉴스 PDF 번역, 유료)
                     ├──◀ Telegram Bot API (웹훅 수신, 메시지 전송, 파일 다운로드)
                     └──▶ Oracle Object Storage  finchart-backups 버킷 (7일 보관)
 ```
 
-- 외부 서비스는 Gemini, Claude API(뉴스 번역, 선택), Oracle(VM, Object Storage)이다. 프론트, API, DB, 이미지, 로그인이 모두 VM 하나 안에 있다.
+- 외부 서비스는 Claude API(차트 분석, 뉴스 번역), Telegram(선택), Oracle(VM, Object Storage)이다. Gemini는 `LLM_PROVIDER=gemini`일 때만 쓴다. 프론트, API, DB, 이미지, 로그인이 모두 VM 하나 안에 있다.
 - 프론트와 API는 같은 도메인을 쓴다. CORS가 없고, 세션 쿠키는 `SameSite=Lax`이며, 상태를 바꾸는 요청은 Origin 검사를 거친다.
 - PDF는 브라우저에서 인쇄용 CSS로 만든다(`PrintBoard`). A4 한 장마다 보드 제목, 날짜, 쪽 번호와 카드 2장(차트 왼쪽, 해설 오른쪽)을 넣는다. 1 GB VM에서는 서버 렌더러를 쓰지 않는다.
 
@@ -35,7 +34,7 @@ Oracle Cloud Always Free VM (VM.Standard.E2.1.Micro, RAM 1 GB)
 1. **인증**: `finchart_session` 쿠키로 세션을 찾는다. 세션이 없으면 401. `ALLOWED_USERNAMES`가 설정돼 있고 아이디가 목록에 없으면 403.
 2. **제한**: 사용자별 분당 업로드 수(메모리 기반)와 하루 분석 장수(`analysis_log` 기준, 카드를 지워도 줄지 않음)를 확인한다. 중복 이미지는 분석하지 않으므로 하루 한도에 포함되지 않는다. 파일은 10 MB 이하, `image/png|jpeg|webp`만 받는다(헤더와 실제 바이트를 모두 검사).
 3. **해시 확인**: 원본 바이트의 SHA-256으로 `(owner_id, image_sha256)`를 찾는다. 이미 있으면 **분석을 생략**하고 기존 카드를 `duplicate: true`로 반환한다.
-4. **VLM 분석**: `VisionProvider.analyze(image_bytes)` → `ChartAnalysis`(bbox, title, chart_type, period, takeaways, interpretation, caveats). Gemini가 429나 5xx를 반환하면 지수 백오프로 최대 3회 재시도하고, 그래도 실패하면 폴백 모델을 쓴다.
+4. **VLM 분석**: `VisionProvider.analyze(image_bytes)` → `ChartAnalysis`(bbox, title, chart_type, period, takeaways, interpretation, caveats). 기본 provider(`claude_api`)는 이미지를 긴 변 1568px, 115만 화소 이하로 줄여 PNG로 보내고(API가 따로 리사이즈하지 않는 크기), 그 이미지의 픽셀 좌표로 bbox를 받아 0~1000 격자로 바꾼다. 429, 과부하, 5xx는 SDK가 최대 3회 재시도한다. Gemini provider는 지수 백오프로 최대 3회 재시도한 뒤 폴백 모델을 쓴다.
 5. **크롭**: 0~1000으로 정규화된 bbox를 픽셀로 바꾸고, 축 라벨이 잘리지 않도록 0.8% 여백을 둔다. 크롭 영역이 너무 작거나 원본의 90% 이상이면 원본 전체를 쓴다. EXIF를 제거하고 WebP로 저장하며, 썸네일(긴 변 480px)도 만든다. 카드 한 장은 보통 30~50 KB다.
 6. **저장**: `/data/images/{owner_id}/{sha256}.webp`와 `_thumb.webp`에 저장하고, `cards`에 행을 추가한다.
 7. **응답**: 카드 JSON을 반환한다. 이미지 URL은 `/api/images/...`이고, 소유자만 받을 수 있다.
@@ -64,7 +63,7 @@ apps/api/src/finchart_api/
     ports.py           저장소/스토리지 프로토콜
   imaging.py           해시, bbox 변환, 크롭 검증, 썸네일, EXIF 제거
   pdf.py               PDF 쪽수 확인 (pypdf, 렌더링 없음)
-  llm/                 VisionProvider (gemini, 로컬 전용 claude_cli), 프롬프트, claude_api.py (번역)
+  llm/                 VisionProvider (claude_vision 기본, gemini, 로컬 전용 claude_cli), 프롬프트, claude_api.py (번역)
   infra/
     sqlite.py          스키마, 사용자별로 범위가 정해진 보드/카드 저장소, 파일 스토리지
     accounts.py        계정(argon2 비밀번호 해시)과 세션
@@ -105,7 +104,7 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 - 비밀번호는 argon2id로 해시한다. 없는 아이디로 로그인해도 같은 시간이 걸리도록 더미 해시로 검증한다.
 - 세션은 무작위 토큰이고, DB에는 SHA-256 해시만 저장한다. 30일 동안 유효하다. 쿠키는 `HttpOnly`, `SameSite=Lax`, 운영 환경에서는 `Secure`다.
 - 기본은 **누구나 가입할 수 있다.** `ALLOWED_USERNAMES`를 설정하면 그 목록에 있는 아이디만 가입하고 로그인할 수 있고, 목록에서 빠지면 기존 세션도 403을 받는다.
-- 공개 가입이므로 남용을 막는 장치가 있다: 같은 IP에서 시간당 가입 5회, 계정별 하루 분석 30장(Gemini 무료 한도를 여러 사용자가 나눠 쓰기 때문).
+- 공개 가입이므로 남용을 막는 장치가 있다: 같은 IP에서 시간당 가입 5회, 계정별 하루 분석 200장, 번역 50회(모델 호출이 유료이기 때문). 운영에서는 `ALLOWED_USERNAMES`를 채워 두고, 비어 있으면 시작할 때 경고 로그를 남긴다.
 - 로그인 시도는 IP와 아이디 조합별로 분당 10회로 제한한다.
 - 비밀번호 재설정 메일은 없다. 잊어버리면 VM에서 계정을 지우고 다시 가입한다.
 
@@ -141,24 +140,25 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 
 | 이름 | 필수 | 기본값 | 설명 |
 |---|---|---|---|
-| `GEMINI_API_KEY` | O | | AI Studio에서 발급 |
-| `ALLOWED_USERNAMES` | | (비어 있음 = 누구나) | 설정하면 이 아이디만 가입하고 로그인할 수 있다 (쉼표로 구분) |
-| `GEMINI_MODEL` | | `gemini-3.5-flash-lite` | 기본 모델 |
+| `ANTHROPIC_API_KEY` | O | | 차트 분석과 뉴스 번역 (유료, 토큰 단위 과금). 비어 있으면 업로드 분석이 실패하고 뉴스 업로드는 503을 반환한다 |
+| `ALLOWED_USERNAMES` | | (비어 있음 = 누구나) | 설정하면 이 아이디만 가입하고 로그인할 수 있다 (쉼표로 구분). 운영에서는 채워 둔다 |
+| `LLM_PROVIDER` | | `claude_api` | `gemini`(무료 티어, 대체 수단), `claude_cli`(로컬 전용) |
+| `VISION_MODEL` | | `claude-haiku-5-5` | 차트 분석 모델 |
+| `GEMINI_API_KEY` | | | `LLM_PROVIDER=gemini`일 때만. AI Studio에서 발급 |
+| `GEMINI_MODEL` | | `gemini-3.5-flash-lite` | Gemini 기본 모델 |
 | `GEMINI_FALLBACK_MODEL` | | `gemini-3.1-flash-lite` | 재시도 후 쓰는 폴백 |
-| `LLM_PROVIDER` | | `gemini` | `claude_cli`는 로컬 전용 |
 | `APP_ENV` | | `development` | compose가 `production`으로 설정한다 (Secure 쿠키, 로컬 provider 차단) |
 | `DATA_DIR` | | `data` | compose가 `/data`로 설정한다 |
 | `BACKUP_BUCKET` | | `finchart-backups` | Object Storage 버킷 이름 |
-| `RATE_LIMIT_PER_MINUTE` | | `10` | 사용자별 분당 업로드 수 |
-| `DAILY_ANALYSES_PER_USER` | | `30` | 사용자별 하루 분석 장수 (UTC 자정 기준) |
+| `RATE_LIMIT_PER_MINUTE` | | `20` | 사용자별 분당 업로드 수 |
+| `DAILY_ANALYSES_PER_USER` | | `200` | 사용자별 하루 분석 장수 (UTC 자정 기준) |
 | `SIGNUPS_PER_IP_PER_HOUR` | | `5` | IP별 시간당 가입 수 |
 | `LOGIN_ATTEMPTS_PER_MINUTE` | | `10` | IP와 아이디별 분당 로그인 시도 수 |
 | `MAX_UPLOAD_BYTES` | | `10485760` | 10 MB |
-| `ANTHROPIC_API_KEY` | | | 뉴스 번역용. 비어 있으면 뉴스 업로드가 503을 반환한다 (유료, 토큰 단위 과금) |
-| `TRANSLATE_MODEL` | | `claude-haiku-4-5-20251001` | 번역 모델 |
-| `DAILY_TRANSLATIONS_PER_USER` | | `10` | 사용자별 하루 번역 횟수 (UTC 자정 기준) |
+| `TRANSLATE_MODEL` | | `claude-haiku-5-5` | 번역 모델 |
+| `DAILY_TRANSLATIONS_PER_USER` | | `50` | 사용자별 하루 번역 횟수 (UTC 자정 기준) |
 | `MAX_PDF_BYTES` | | `20971520` | 20 MB (텔레그램 다운로드 한도와 같다) |
-| `MAX_PDF_PAGES` | | `30` | 쪽수 상한 |
+| `MAX_PDF_PAGES` | | `50` | 쪽수 상한 |
 
 | `PUBLIC_BASE_URL` | | `https://finchart-notes.duckdns.org` | 봇이 보내는 카드 링크의 주소 |
 | `TELEGRAM_BOT_TOKEN` | | | BotFather 토큰. 비어 있으면 봇 기능이 꺼진다 |
@@ -208,7 +208,7 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 ## 로컬 실행
 
 ```bash
-cp .env.example apps/api/.env      # GEMINI_API_KEY 채우기
+cp .env.example apps/api/.env      # ANTHROPIC_API_KEY 채우기
 
 # API (http://127.0.0.1:8000, 문서: /api/docs). 데이터는 apps/api/data/
 cd apps/api && uv sync && uv run finchart-api
@@ -217,13 +217,13 @@ cd apps/api && uv sync && uv run finchart-api
 cd apps/web && npm install && npm run dev
 ```
 
-- Gemini 없이 개발하려면 `apps/api/.env`에 `LLM_PROVIDER=claude_cli`를 넣는다. 로컬 CLI의 `-p` 모드로 분석하며, `APP_ENV=production`에서는 거부된다.
+- API 키 없이 개발하려면 `apps/api/.env`에 `LLM_PROVIDER=claude_cli`를 넣는다. 로컬 CLI의 `-p` 모드로 분석하며, `APP_ENV=production`에서는 거부된다.
 - 검사 (CI와 동일):
   ```bash
   cd apps/api && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest -q
   cd apps/web && npm run lint && npm run build
   ```
-- 실제 Gemini 호출 테스트: `cd apps/api && GEMINI_API_KEY=... uv run pytest -m live`
+- 실제 모델 호출 테스트: `cd apps/api && ANTHROPIC_API_KEY=... GEMINI_API_KEY=... uv run pytest -m live` (키가 없는 쪽은 건너뛴다. Claude 호출은 과금된다)
 - 디자인 시스템 스크린샷: `cd apps/web && npm run shots` (`docs/DESIGN.md`)
 
 ## 배포
@@ -236,5 +236,6 @@ cd apps/web && npm install && npm run dev
 | Oracle Cloud Always Free (Micro VM) | app, caddy, backup, SQLite, 이미지 | 1/8 OCPU, 1 GB, 블록 스토리지 200 GB, 트래픽 월 10 TB |
 | Oracle Object Storage | 백업 7일치 | 20 GB, 요청 월 5만 회 |
 | DuckDNS | 도메인 | 무료 |
-| Gemini API Free | VLM | 모델별 RPD 제한 (AI Studio에서 확인) |
+| Claude API (유료) | 차트 분석, 뉴스 번역 | 무료 아님. 토큰 단위 과금, 사용자별 하루 상한으로 묶는다 |
+| Gemini API Free (대체 수단) | VLM | 모델별 RPD 제한 (AI Studio에서 확인) |
 | GitHub Actions / GHCR | CI, 이미지 저장소 | 공개 repo 무료 |

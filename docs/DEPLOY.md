@@ -23,14 +23,15 @@
 ## 2. 환경변수 (`~/finchart/.env`, 권한 600)
 
 ```bash
-GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-3.5-flash-lite
-ANTHROPIC_API_KEY=...             # 뉴스 PDF 번역 (유료). 비우면 뉴스 업로드가 꺼진다
+ANTHROPIC_API_KEY=...             # 차트 분석과 뉴스 PDF 번역 (유료, 토큰 단위 과금)
+ALLOWED_USERNAMES=...             # 쉼표로 구분. 비우면 누구나 가입해 유료 API를 쓸 수 있다
 TELEGRAM_BOT_TOKEN=...            # BotFather
 TELEGRAM_BOT_USERNAME=FinchartNoteBot
 TELEGRAM_WEBHOOK_SECRET=...       # python3 -c "import secrets;print(secrets.token_urlsafe(32))"
 ```
 
+- Anthropic 콘솔(Settings → Limits)에서 월 지출 한도를 걸어 둔다.
+- Gemini 무료 티어로 돌리려면 `LLM_PROVIDER=gemini`와 `GEMINI_API_KEY`를 넣는다.
 - 바꾼 뒤에는 `cd ~/finchart && docker compose up -d`를 실행한다(변경된 컨테이너만 다시 만든다).
 - 전체 목록은 `.env.example`과 `docs/ARCHITECTURE.md`에 있다. 실제 값은 절대 커밋하지 않는다.
 
