@@ -46,7 +46,7 @@ Oracle Cloud Always Free VM (VM.Standard.E2.1.Micro, RAM 1 GB)
 1. **검사**: 20 MB 이하, `%PDF-`로 시작하고 암호가 없어야 하며, 30쪽 이하여야 한다. 쪽수는 `pypdf`로 페이지 트리만 읽어 센다(렌더링하지 않는다).
 2. **제한**: 사용자별 분당 업로드 수(카드와 공유)와 하루 번역 횟수(`translation_log`, 기본 10회)를 확인한다. 번역은 토큰 단위로 과금되므로 차트 분석과 별도로 센다. 실패한 시도와 다시 시도도 1회로 센다.
 3. **저장**: PDF의 SHA-256이 이미 있으면 기존 기사를 `duplicate: true`로 돌려준다. 없으면 `/data/images/{owner_id}/articles/{sha256}.pdf`에 저장하고, `articles`에 `pending` 행을 만든 뒤 `202`를 반환한다.
-4. **번역(백그라운드)**: `Translator.translate(pdf)`가 PDF를 쪽 단위로 나눠(pypdf, 렌더링 없음) 한 쪽씩 Claude API에 문서 블록으로 보낸다. 통째로 보내면 모델이 첫 쪽만 쓰고 정상 종료하는 경우가 있었기 때문이다. 1쪽에서 언어, 원제, 한국어 제목, 매체, 발행일과 본문을 받고, 2쪽부터는 그 제목을 알려 주며 최대 4쪽씩 동시에 본문만 받는다. 쪽 경계에서 잘린 문단은 하나로 합치고, 2쪽 이상이면 합친 번역으로 요약 3줄을 따로 받는다. 응답은 JSON 스키마(structured output)로, 스트리밍으로 받는다. SDK가 429, 과부하, 5xx를 재시도하고, 한 쪽이라도 실패하면 기사 전체를 실패로 기록한다. 하루 번역 횟수는 쪽 수와 관계없이 기사당 1회로 센다.
+4. **번역(백그라운드)**: `Translator.translate(pdf)`가 PDF를 쪽 단위로 나눠(pypdf, 렌더링 없음) 한 쪽씩 Claude API에 문서 블록으로 보낸다. 통째로 보내면 모델이 첫 쪽만 쓰고 정상 종료하는 경우가 있었기 때문이다. 1쪽에서 언어, 원제, 한국어 제목, 매체, 발행일과 본문을 받고, 2쪽부터는 그 제목을 알려 주며 최대 4쪽씩 동시에 본문만 받는다. 쪽 경계에서 잘린 문단은 하나로 합치고, 2쪽 이상이면 합친 번역으로 요약 3줄을 따로 받는다. 응답은 JSON 스키마(structured output)로, 스트리밍으로 받는다. SDK가 429, 과부하, 5xx를 재시도하고, 한 쪽이라도 실패하면 기사 전체를 실패로 기록한다. 하루 번역 횟수는 쪽 수와 관계없이 기사당 1회로 센다. 쪽마다 읽기 문제(작거나 흐린 글씨, 낮은 해상도 등)를 함께 받아 `notes`로 저장하고, 문단마다 시작 쪽(`page`)을 기록한다. 기사 화면의 대화창은 이 `notes`를 첫 메시지로 보여 준다.
 5. **결과**: 성공하면 `done`, 실패하면 `failed`와 사유(`too_long`, `unreadable`, `failed`)를 기록한다. 서버가 번역 도중 재시작되면 시작 시 `pending`을 `failed`(`interrupted`)로 바꾼다. 웹은 `pending`인 기사가 있는 동안 목록을 폴링한다.
 
 ## 코드 구조
@@ -130,6 +130,9 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 | PATCH / DELETE | `/api/article-categories/{id}` | 이름 수정 / 삭제 (안의 기사는 지우지 않고 미분류로 돌린다) |
 | POST | `/api/articles/{id}/retry` | 실패한 번역을 다시 시도 (하루 번역 횟수에 포함) |
 | GET | `/api/articles/{id}/pdf` | 원본 PDF (소유자만, inline) |
+| GET / POST | `/api/articles/{id}/messages` | 기사에 대한 대화 목록 / 질문 (`content`, 선택한 문단 `paragraphs`). 고른 문단이 있던 PDF 쪽(최대 3쪽)을 함께 보내 원문을 다시 읽게 하고, 모델이 고친 문단을 바로 반영한다. 하루 대화 횟수에 포함 |
+| POST | `/api/articles/{id}/messages/{message_id}/revert` | 그 답변이 고친 문단을 수정 전으로 되돌린다 (이후 다시 바뀐 문단은 건드리지 않는다) |
+| GET | `/api/article-chat/quota` | 오늘 대화 횟수 (`/api/quota`와 같은 형태) |
 | GET | `/api/articles/quota` | 오늘 번역 횟수 (`/api/quota`와 같은 형태) |
 | GET | `/api/quota` | 오늘 분석 횟수 (`limit`, `used`, `remaining`, `resets_at`, 매일 00:00 UTC 초기화) |
 | GET | `/api/images/{path}` | 카드 이미지 (소유자만) |
@@ -166,6 +169,7 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 | `TELEGRAM_BOT_TOKEN` | | | BotFather 토큰. 비어 있으면 봇 기능이 꺼진다 |
 | `TELEGRAM_BOT_USERNAME` | | | 예: `FinchartNoteBot` (연결 링크에 사용) |
 | `TELEGRAM_WEBHOOK_SECRET` | | | 웹훅 검증용 무작위 문자열 (16자 이상) |
+| `DAILY_ARTICLE_CHATS_PER_USER` | | `100` | 계정별 하루 기사 대화(질문) 횟수. 번역 모델(`TRANSLATE_MODEL`)을 쓰며 토큰 단위로 과금된다 |
 | `DEFAULT_BOARDS` | | `반도체,IT,2차전지,바이오,금융` | 가입할 때 만드는 기본 보드 (쉼표 구분, 표시 순서) |
 | `DEFAULT_ARTICLE_CATEGORIES` | | `거시경제,반도체,IT,2차전지,바이오,금융` | 계정마다 한 번 만드는 기본 번역 카테고리. 기존 계정은 서버가 시작될 때 받는다. 지운 카테고리는 다시 생기지 않는다 |
 | `TELEGRAM_MODE` | | `webhook` | `webhook` / `polling`(로컬) / `off` |

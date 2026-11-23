@@ -1,6 +1,8 @@
 import type {
   Article,
   ArticleCategory,
+  ArticleMessage,
+  ChatExchange,
   ArticleSubmitResult,
   ArticleSummary,
   Board,
@@ -128,6 +130,15 @@ export const api = {
   retryArticle: (id: string) => request<Article>(`/articles/${id}/retry`, { method: 'POST' }),
   deleteArticle: (id: string) => request<undefined>(`/articles/${id}`, { method: 'DELETE' }),
   translationQuota: () => request<Quota>('/articles/quota'),
+  listArticleMessages: (id: string) => request<ArticleMessage[]>(`/articles/${id}/messages`),
+  askAboutArticle: (id: string, content: string, paragraphs: number[]) =>
+    request<ChatExchange>(`/articles/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content, paragraphs }),
+    }),
+  revertArticleFixes: (id: string, messageId: string) =>
+    request<ChatExchange>(`/articles/${id}/messages/${messageId}/revert`, { method: 'POST' }),
+  chatQuota: () => request<Quota>('/article-chat/quota'),
   reorder: (boardId: string, cardIds: string[]) =>
     request<undefined>(`/boards/${boardId}/order`, {
       method: 'PUT',
@@ -156,6 +167,10 @@ export function errorMessage(error: unknown): string {
     if (error.status === 429 && error.message === 'daily_quota')
       return '오늘 쓸 수 있는 횟수를 모두 썼습니다. 초기화된 뒤 다시 시도해 주세요.'
     if (error.status === 429) return '업로드가 너무 잦습니다. 1분 뒤 다시 시도해 주세요.'
+    if (error.status === 502 && error.message === 'chat_failed')
+      return '답변을 받지 못했습니다. 잠시 후 다시 시도해 주세요.'
+    if (error.status === 409 && error.message === 'article_not_ready')
+      return '번역이 끝난 기사만 물어볼 수 있습니다.'
     if (error.status === 502) return '분석에 실패했습니다. 잠시 후 다시 시도해 주세요.'
     if (error.status === 403) return '이 계정은 사용이 허용되지 않았습니다.'
     return error.message

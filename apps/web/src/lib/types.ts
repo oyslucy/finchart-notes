@@ -68,11 +68,36 @@ export interface Paragraph {
   kind: 'heading' | 'paragraph'
   original: string
   translated: string
+  /** PDF page the paragraph starts on; null for articles translated before pages were kept. */
+  page?: number | null
 }
 
 export interface Article extends ArticleSummary {
   paragraphs: Paragraph[]
+  /** Problems the model had reading the PDF, e.g. text too small on a page. */
+  notes: string[]
   pdf_url: string
+}
+
+export interface ParagraphFix {
+  index: number
+  before: Paragraph
+  after: Paragraph
+}
+
+export interface ArticleMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  paragraphs: number[]
+  fixes: ParagraphFix[]
+  reverted: boolean
+  created_at: string
+}
+
+export interface ChatExchange {
+  messages: ArticleMessage[]
+  article: Article
 }
 
 export interface ArticleSubmitResult {

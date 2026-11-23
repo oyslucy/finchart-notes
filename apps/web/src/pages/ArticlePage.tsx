@@ -8,9 +8,11 @@ import {
   PinOff,
   RotateCw,
   Share2,
+  Sparkles,
+  TriangleAlert,
   Trash2,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 
 import { Button } from '../components/ui/Button.tsx'
@@ -19,6 +21,7 @@ import { IconButton } from '../components/ui/IconButton.tsx'
 import { Skeleton } from '../components/ui/Skeleton.tsx'
 import { useToast } from '../components/ui/toast-context.ts'
 import { cx } from '../design/cx.ts'
+import { ArticleChatPanel } from '../features/news/ArticleChatPanel.tsx'
 import { CategoryPicker } from '../features/news/ArticleMenus.tsx'
 import { categoryTitle, useArticleCategories } from '../features/news/categories.ts'
 import {
@@ -70,6 +73,13 @@ export default function ArticlePage() {
   const article = useArticle(articleId)
   const categories = useArticleCategories()
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [selected, setSelected] = useState<number[]>([])
+  const toggle = (index: number) => {
+    setSelected((s) =>
+      s.includes(index) ? s.filter((i) => i !== index) : [...s, index].sort((a, b) => a - b),
+    )
+  }
 
   if (article.error instanceof ApiError && article.error.status === 404)
     return <Navigate to="/news" replace />
@@ -79,54 +89,114 @@ export default function ArticlePage() {
   const category = categoryTitle(categories.data, categoryId)
   // Back to the category the article sits in, or to all articles.
   const back = category && categoryId ? `/news/categories/${categoryId}` : '/news'
+  const chatting = chatOpen && data?.status === 'done'
   return (
-    <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-4 pt-5 pb-24 md:px-8">
-      <nav className="flex items-center justify-between gap-2">
-        <Link
-          to={back}
-          className="-ml-1.5 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[14px] text-text-secondary hover:bg-bg-muted hover:text-text"
-        >
-          <ArrowLeft size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-          <span className="truncate">{category ?? '번역'}</span>
-        </Link>
-        {data && (
-          <div className="flex shrink-0 items-center gap-1">
-            <CategoryPicker article={data} />
-            <a
-              href={data.pdf_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text-secondary hover:bg-bg-muted hover:text-text"
-            >
-              <ExternalLink size={14} aria-hidden="true" />
-              원본 PDF
-            </a>
-            <ArticlePinButton article={data} />
-            {data.status === 'done' && <ArticleShareButton article={data} />}
-            <IconButton
-              icon={Trash2}
-              label="삭제"
-              size="sm"
-              onClick={() => {
-                setDeleteOpen(true)
-              }}
-            />
-          </div>
-        )}
-      </nav>
+    <div className={cx(chatting && 'pb-[62dvh] md:mr-[400px] md:pb-0')}>
+      <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-4 pt-5 pb-24 md:px-8">
+        <nav className="flex items-center justify-between gap-2">
+          <Link
+            to={back}
+            className="-ml-1.5 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[14px] text-text-secondary hover:bg-bg-muted hover:text-text"
+          >
+            <ArrowLeft size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">{category ?? '번역'}</span>
+          </Link>
+          {data && (
+            <div className="flex shrink-0 items-center gap-1">
+              {data.status === 'done' && !chatOpen && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={Sparkles}
+                  onClick={() => {
+                    setChatOpen(true)
+                  }}
+                >
+                  AI와 대화
+                </Button>
+              )}
+              <CategoryPicker article={data} />
+              <a
+                href={data.pdf_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text-secondary hover:bg-bg-muted hover:text-text"
+              >
+                <ExternalLink size={14} aria-hidden="true" />
+                원본 PDF
+              </a>
+              <ArticlePinButton article={data} />
+              {data.status === 'done' && <ArticleShareButton article={data} />}
+              <IconButton
+                icon={Trash2}
+                label="삭제"
+                size="sm"
+                onClick={() => {
+                  setDeleteOpen(true)
+                }}
+              />
+            </div>
+          )}
+        </nav>
 
-      {!data ? (
-        <ArticleSkeleton />
-      ) : (
-        <>
-          <ArticleHeader article={data} />
-          {data.status === 'pending' && <Pending />}
-          {data.status === 'failed' && <Failed article={data} />}
-          {data.status === 'done' && <ArticleBody article={data} />}
-          <DeleteArticleDialog article={data} open={deleteOpen} onOpenChange={setDeleteOpen} />
-        </>
+        {!data ? (
+          <ArticleSkeleton />
+        ) : (
+          <>
+            <ArticleHeader article={data} />
+            {data.status === 'pending' && <Pending />}
+            {data.status === 'failed' && <Failed article={data} />}
+            {data.status === 'done' && data.notes.length > 0 && !chatOpen && (
+              <ReadingIssuesBanner
+                count={data.notes.length}
+                onOpen={() => {
+                  setChatOpen(true)
+                }}
+              />
+            )}
+            {data.status === 'done' && (
+              <ArticleBody
+                article={data}
+                selecting={chatting}
+                selected={selected}
+                onToggle={toggle}
+              />
+            )}
+            <DeleteArticleDialog article={data} open={deleteOpen} onOpenChange={setDeleteOpen} />
+          </>
+        )}
+      </div>
+      {chatting && (
+        <ArticleChatPanel
+          article={data}
+          selected={selected}
+          onDeselect={toggle}
+          onClearSelection={() => {
+            setSelected([])
+          }}
+          onClose={() => {
+            setChatOpen(false)
+            setSelected([])
+          }}
+        />
       )}
     </div>
+  )
+}
+
+function ReadingIssuesBanner({ count, onOpen }: { count: number; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex max-w-[820px] items-center gap-2 rounded-lg border border-border bg-bg-subtle px-4 py-3 text-left text-[14px] hover:border-border-strong"
+    >
+      <TriangleAlert size={16} className="shrink-0 text-danger" aria-hidden="true" />
+      <span className="flex-1">
+        PDF에서 읽기 어려운 부분 {count}건이 보고되었습니다. 번역이 부정확할 수 있습니다.
+      </span>
+      <span className="shrink-0 font-medium text-accent">확인하기</span>
+    </button>
   )
 }
 
@@ -162,7 +232,17 @@ function ArticleHeader({ article }: { article: Article }) {
   )
 }
 
-function ArticleBody({ article }: { article: Article }) {
+function ArticleBody({
+  article,
+  selecting,
+  selected,
+  onToggle,
+}: {
+  article: Article
+  selecting: boolean
+  selected: number[]
+  onToggle: (index: number) => void
+}) {
   const [view, setView] = useState(readView)
   const [swapped, setSwapped] = useState(() => readStored(SWAP_KEY) === '1')
   // An article already in Korean has nothing to set beside it.
@@ -232,17 +312,74 @@ function ArticleBody({ article }: { article: Article }) {
       )}
 
       <div className={cx('flex flex-col', shown === 'both' ? 'gap-1' : 'max-w-[720px] gap-4')}>
+        {selecting && (
+          <p className="pb-2 text-[13px] text-text-muted">
+            물어볼 문단을 누르면 선택됩니다. 다시 누르면 선택이 풀립니다.
+          </p>
+        )}
         {article.paragraphs.map((p, i) => (
-          <ParagraphRow
+          <Selectable
             key={i}
-            paragraph={p}
-            view={shown}
-            swapped={swapped}
-            lang={article.language}
-          />
+            index={i}
+            active={selecting}
+            selected={selected.includes(i)}
+            onToggle={onToggle}
+          >
+            <ParagraphRow paragraph={p} view={shown} swapped={swapped} lang={article.language} />
+          </Selectable>
         ))}
       </div>
     </section>
+  )
+}
+
+/** While the chat is open, a paragraph can be picked to ask about by clicking it. */
+function Selectable({
+  index,
+  active,
+  selected,
+  onToggle,
+  children,
+}: {
+  index: number
+  active: boolean
+  selected: boolean
+  onToggle: (index: number) => void
+  children: ReactNode
+}) {
+  if (!active) return <div id={`p-${String(index)}`}>{children}</div>
+  return (
+    <div
+      id={`p-${String(index)}`}
+      role="checkbox"
+      aria-checked={selected}
+      aria-label={`문단 ${String(index + 1)} 선택`}
+      tabIndex={0}
+      onClick={() => {
+        onToggle(index)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault()
+          onToggle(index)
+        }
+      }}
+      className={cx(
+        'relative -mx-2 cursor-pointer rounded-md px-2 outline-none focus-visible:shadow-[0_0_0_3px_var(--focus-ring)]',
+        selected ? 'bg-accent-subtle ring-1 ring-accent' : 'hover:ring-1 hover:ring-border-strong',
+      )}
+    >
+      <span
+        className={cx(
+          'absolute top-2 -left-7 hidden size-5 items-center justify-center rounded-full text-[11px] tabular md:inline-flex',
+          selected ? 'bg-accent text-accent-fg' : 'bg-bg-muted text-text-faint',
+        )}
+        aria-hidden="true"
+      >
+        {index + 1}
+      </span>
+      {children}
+    </div>
   )
 }
 
