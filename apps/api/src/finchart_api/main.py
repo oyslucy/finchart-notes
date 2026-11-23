@@ -6,7 +6,9 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from finchart_api.config import Settings, get_settings
+from finchart_api.domain.article_chat import ArticleChat
 from finchart_api.domain.articles import Translator
+from finchart_api.http import article_chat as article_chat_http
 from finchart_api.http import articles, auth, boards, cards, health, images, telegram
 from finchart_api.http.deps import Services
 from finchart_api.http.origin import SameOriginMiddleware
@@ -17,7 +19,11 @@ from finchart_api.infra.sqlite import Database, seed_default_categories
 from finchart_api.infra.telegram_api import HttpTelegramClient, TelegramClient
 from finchart_api.infra.telegram_store import TelegramStore
 from finchart_api.llm.base import VisionProvider
-from finchart_api.llm.factory import build_translator, build_vision_provider
+from finchart_api.llm.factory import (
+    build_article_chat,
+    build_translator,
+    build_vision_provider,
+)
 from finchart_api.telegram.bot import TelegramBot
 from finchart_api.telegram.polling import run_polling
 
@@ -36,6 +42,7 @@ def create_app(
     provider: VisionProvider | None = None,
     telegram_client: TelegramClient | None = None,
     translator: Translator | None = None,
+    article_chat: ArticleChat | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     _warn_if_open_signup(settings)
@@ -44,6 +51,7 @@ def create_app(
     seed_default_categories(db, settings.default_article_category_names)
     provider = provider or build_vision_provider(settings)
     translator = translator or build_translator(settings)
+    article_chat = article_chat or build_article_chat(settings)
     upload_limiter = RateLimiter(settings.rate_limit_per_minute)
     telegram_store = TelegramStore(db)
 
@@ -99,9 +107,10 @@ def create_app(
         telegram_store=telegram_store,
         telegram=bot,
         translator=translator,
+        article_chat=article_chat,
     )
     routers = (health.router, auth.router, boards.router, cards.router, images.router)
-    for router in (*routers, articles.router, telegram.router):
+    for router in (*routers, articles.router, article_chat_http.router, telegram.router):
         app.include_router(router, prefix="/api")
 
     # Mounted last so /api routes take precedence over the SPA catch-all.

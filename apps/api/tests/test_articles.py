@@ -390,6 +390,7 @@ async def test_claude_translator_translates_every_page_and_summarises() -> None:
         update={"paragraphs": [_para("The Fed held rates and sig-", "연준은 금리를 동결하고")]}
     )
     page2 = PageContinuation(
+        reading_issues=["글씨가 작아 표 숫자가 흐릿함"],
         continues_previous=True,
         paragraphs=[
             _para("naled patience.", "인내를 시사했다."),
@@ -397,7 +398,9 @@ async def test_claude_translator_translates_every_page_and_summarises() -> None:
         ],
     )
     page3 = PageContinuation(
-        continues_previous=False, paragraphs=[_para("Markets rose.", "증시는 올랐다.")]
+        continues_previous=False,
+        paragraphs=[_para("Markets rose.", "증시는 올랐다.")],
+        reading_issues=[],
     )
 
     def answer(call: dict[str, Any]) -> Any:
@@ -422,6 +425,8 @@ async def test_claude_translator_translates_every_page_and_summarises() -> None:
     ]
     assert t.paragraphs[0].translated == "연준은 금리를 동결하고 인내를 시사했다."
     assert t.summary == ["전체 요약"] and t.title_ko == "연준, 금리 동결"
+    assert result.pages == [1, 2, 3]
+    assert t.reading_issues == ["2쪽: 글씨가 작아 표 숫자가 흐릿함"]
     page_calls = [c for c in client.calls if _schema_keys(c) != {"summary"}]
     assert len(page_calls) == 3 and all(_pages_in(c) == 1 for c in page_calls)
     assert any(
@@ -456,11 +461,16 @@ def test_merge_keeps_page_breaks_that_start_new_paragraphs() -> None:
     first = ArticleTranslation.model_validate(
         {**make_translation().model_dump(), "paragraphs": [_para("A.", "가.").model_dump()]}
     )
-    rest = [PageContinuation(continues_previous=False, paragraphs=[_para("B.", "나.")])]
+    rest = [
+        PageContinuation(
+            continues_previous=False, paragraphs=[_para("B.", "나.")], reading_issues=[]
+        )
+    ]
 
-    merged = merge_pages(first, rest)
+    merged, pages = merge_pages(first, rest)
 
     assert [p.original for p in merged.paragraphs] == ["A.", "B."]
+    assert pages == [1, 2]
     assert merged.summary == first.summary
 
 

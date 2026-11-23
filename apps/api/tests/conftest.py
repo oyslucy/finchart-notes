@@ -5,6 +5,12 @@ from PIL import Image, ImageDraw
 from pypdf import PdfWriter
 
 from finchart_api.domain.analysis import ChartAnalysis, VisionResult
+from finchart_api.domain.article_chat import (
+    ArticleChatError,
+    ChatAnswer,
+    ChatQuestion,
+    ChatResult,
+)
 from finchart_api.domain.articles import (
     ArticleTranslation,
     Paragraph,
@@ -69,6 +75,7 @@ def make_translation(title: str = "Fed holds rates") -> ArticleTranslation:
             Paragraph(kind="heading", original="Outlook", translated="전망"),
             Paragraph(kind="paragraph", original="  ", translated=""),
         ],
+        reading_issues=[],
     )
 
 
@@ -77,12 +84,30 @@ class FakeTranslator:
         self.translation = make_translation()
         self.calls = 0
         self.error: TranslatorError | None = None
+        self.pages: list[int] = []
 
     async def translate(self, pdf: bytes) -> TranslationResult:
         self.calls += 1
         if self.error:
             raise self.error
-        return TranslationResult(translation=self.translation, model="fake-translator")
+        return TranslationResult(
+            translation=self.translation, model="fake-translator", pages=self.pages
+        )
+
+
+class FakeArticleChat:
+    """Answers with whatever fixes a test sets, and records what it was asked."""
+
+    def __init__(self) -> None:
+        self.answer_value = ChatAnswer(reply="확인했습니다.", fixes=[])
+        self.questions: list[ChatQuestion] = []
+        self.error: ArticleChatError | None = None
+
+    async def answer(self, question: ChatQuestion) -> ChatResult:
+        self.questions.append(question)
+        if self.error:
+            raise self.error
+        return ChatResult(answer=self.answer_value, model="fake-chat")
 
 
 @pytest.fixture

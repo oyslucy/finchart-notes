@@ -13,10 +13,12 @@ from uuid import UUID, uuid4
 from fastapi.concurrency import run_in_threadpool
 
 from finchart_api.domain.analysis import ChartAnalysis
+from finchart_api.domain.article_chat import AppliedFix, ArticleMessage, ChatData
 from finchart_api.domain.articles import (
     Article,
     ArticleCategory,
     ArticleData,
+    ArticleParagraph,
     ArticleTranslation,
     DuplicateArticleError,
     FailureCode,
@@ -89,6 +91,25 @@ _MIGRATIONS: list[str] = [
     " references article_categories(id) on delete set null",
     # Set once an account has received the starter categories, so deleted ones stay gone.
     "alter table users add column categories_seeded integer not null default 0",
+    "alter table articles add column notes text not null default '[]'",
+    """create table article_messages (
+         id          text primary key,
+         article_id  text not null references articles(id) on delete cascade,
+         owner_id    text not null references users(id) on delete cascade,
+         role        text not null check (role in ('user', 'assistant')),
+         content     text not null,
+         paragraphs  text not null default '[]',
+         fixes       text not null default '[]',
+         reverted_at text,
+         created_at  text not null
+       )""",
+    "create index article_messages_article_idx on article_messages (article_id, created_at)",
+    # One row per answered question; kept after deletion so the daily quota holds.
+    """create table chat_log (
+         owner_id    text not null references users(id) on delete cascade,
+         created_at  text not null
+       )""",
+    "create index chat_log_owner_idx on chat_log (owner_id, created_at)",
 ]
 SCHEMA_VERSION = 1 + len(_MIGRATIONS)
 # Pinned cards first (most recently pinned on top), then the user's order.
@@ -516,6 +537,7 @@ def _article(row: sqlite3.Row) -> Article:
     data = dict(row)
     data["summary"] = json.loads(data["summary"])
     data["paragraphs"] = json.loads(data["paragraphs"])
+    data["notes"] = json.loads(data["notes"])
     return Article.model_validate(data)
 
 
@@ -608,12 +630,17 @@ class SqliteArticles:
         return result
 
     async def complete(
-        self, article_id: UUID, translation: ArticleTranslation, model: str
+        self, article_id: UUID, translation: ArticleTranslation, model: str, pages: Sequence[int]
     ) -> Article | None:
         t = translation
+        numbered = [
+            {**p.model_dump(), "page": pages[i] if i < len(pages) else None}
+            for i, p in enumerate(t.paragraphs)
+        ]
         return await self._one(
             """update articles set status = 'done', error = null, language = ?, title = ?,
-                 title_ko = ?, source = ?, published = ?, summary = ?, paragraphs = ?, model = ?
+                 title_ko = ?, source = ?, published = ?, summary = ?, paragraphs = ?,
+                 notes = ?, model = ?
                where id = ? and owner_id = ? returning *""",
             (
                 t.language,
@@ -622,7 +649,8 @@ class SqliteArticles:
                 t.source,
                 t.published,
                 json.dumps(t.summary, ensure_ascii=False),
-                json.dumps([p.model_dump() for p in t.paragraphs], ensure_ascii=False),
+                json.dumps(numbered, ensure_ascii=False),
+                json.dumps(t.reading_issues, ensure_ascii=False),
                 model,
                 str(article_id),
                 self._owner,
@@ -826,6 +854,121 @@ def sqlite_user_data(db: Database, owner: UUID) -> UserData:
         boards=SqliteBoards(db, owner),
         cards=SqliteCards(db, owner),
         storage=FileStorage(db.images_dir, owner),
+    )
+
+
+def _message(row: sqlite3.Row) -> ArticleMessage:
+    data = dict(row)
+    data["paragraphs"] = json.loads(data["paragraphs"])
+    data["fixes"] = json.loads(data["fixes"])
+    data["reverted"] = data.pop("reverted_at") is not None
+    data.pop("owner_id")
+    return ArticleMessage.model_validate(data)
+
+
+def _dump_paragraphs(paragraphs: Sequence[ArticleParagraph]) -> str:
+    return json.dumps([p.model_dump() for p in paragraphs], ensure_ascii=False)
+
+
+class SqliteArticleMessages:
+    def __init__(self, db: Database, owner: UUID) -> None:
+        self._db, self._owner = db, str(owner)
+
+    async def list_for(self, article_id: UUID) -> list[ArticleMessage]:
+        def op(conn: sqlite3.Connection) -> list[ArticleMessage]:
+            rows = conn.execute(
+                """select * from article_messages where article_id = ? and owner_id = ?
+                   order by created_at, rowid""",
+                (str(article_id), self._owner),
+            )
+            return [_message(r) for r in rows]
+
+        result: list[ArticleMessage] = await self._db.run(op)
+        return result
+
+    async def save_exchange(
+        self,
+        article_id: UUID,
+        question: str,
+        selected: Sequence[int],
+        reply: str,
+        fixes: Sequence[AppliedFix],
+        paragraphs: Sequence[ArticleParagraph],
+    ) -> list[ArticleMessage]:
+        """Stores the question, the answer and the fixed paragraphs in one transaction."""
+        article = str(article_id)
+
+        def op(conn: sqlite3.Connection) -> list[ArticleMessage]:
+            now = _now()
+            rows = [
+                (str(uuid4()), "user", question, json.dumps(list(selected)), "[]"),
+                (
+                    str(uuid4()),
+                    "assistant",
+                    reply,
+                    "[]",
+                    json.dumps([f.model_dump() for f in fixes], ensure_ascii=False),
+                ),
+            ]
+            saved = []
+            for message_id, role, content, chosen, applied in rows:
+                saved.append(
+                    conn.execute(
+                        """insert into article_messages (id, article_id, owner_id, role,
+                             content, paragraphs, fixes, created_at)
+                           values (?, ?, ?, ?, ?, ?, ?, ?) returning *""",
+                        (message_id, article, self._owner, role, content, chosen, applied, now),
+                    ).fetchone()
+                )
+            if fixes:
+                conn.execute(
+                    "update articles set paragraphs = ? where id = ? and owner_id = ?",
+                    (_dump_paragraphs(paragraphs), article, self._owner),
+                )
+            conn.execute(
+                "insert into chat_log (owner_id, created_at) values (?, ?)", (self._owner, now)
+            )
+            return [_message(r) for r in saved]
+
+        result: list[ArticleMessage] = await self._db.run(op)
+        return result
+
+    async def revert(
+        self, article_id: UUID, message_id: UUID, paragraphs: Sequence[ArticleParagraph]
+    ) -> ArticleMessage | None:
+        def op(conn: sqlite3.Connection) -> ArticleMessage | None:
+            row = conn.execute(
+                """update article_messages set reverted_at = ?
+                   where id = ? and article_id = ? and owner_id = ? and reverted_at is null
+                   returning *""",
+                (_now(), str(message_id), str(article_id), self._owner),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "update articles set paragraphs = ? where id = ? and owner_id = ?",
+                (_dump_paragraphs(paragraphs), str(article_id), self._owner),
+            )
+            return _message(row)
+
+        result: ArticleMessage | None = await self._db.run(op)
+        return result
+
+    async def chats_since(self, since: datetime) -> int:
+        def op(conn: sqlite3.Connection) -> int:
+            row = conn.execute(
+                "select count(*) from chat_log where owner_id = ? and created_at >= ?",
+                (self._owner, since.isoformat()),
+            ).fetchone()
+            return int(row[0])
+
+        result: int = await self._db.run(op)
+        return result
+
+
+def sqlite_chat_data(db: Database, owner: UUID) -> ChatData:
+    return ChatData(
+        articles=sqlite_article_data(db, owner), messages=SqliteArticleMessages(db, owner)
     )
 
 

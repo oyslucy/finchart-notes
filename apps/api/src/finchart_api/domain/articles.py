@@ -1,7 +1,8 @@
 """News PDFs: stored as uploaded, then translated paragraph by paragraph in the background."""
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 from uuid import UUID
@@ -28,8 +29,22 @@ class Paragraph(BaseModel):
     )
 
 
+class ArticleParagraph(Paragraph):
+    """A stored paragraph. page is the 1-based PDF page it starts on (None before pages
+    were recorded); it is kept out of the model's schemas on purpose."""
+
+    page: int | None = None
+
+
+READING_ISSUES = (
+    "Korean sentences naming anything that made the source hard to read on this page:"
+    " text too small or blurry, low image resolution, cut-off or skewed scans, unreadable"
+    " numbers or charts. Say which part was affected. Empty when the page read cleanly."
+)
+
+
 class ArticleTranslation(BaseModel):
-    """What the model returns for one PDF."""
+    """What the model returns for one PDF (or its first page)."""
 
     language: str = Field(description="ISO 639-1 code of the article's language, e.g. en, ja")
     title: str = Field(description="The headline as written in the article")
@@ -38,6 +53,7 @@ class ArticleTranslation(BaseModel):
     published: str | None = Field(description="Publication date as YYYY-MM-DD, if shown")
     summary: list[str] = Field(description="Up to three one-sentence Korean key points")
     paragraphs: list[Paragraph] = Field(description="The article body in reading order")
+    reading_issues: list[str] = Field(description=READING_ISSUES)
 
 
 class PageContinuation(BaseModel):
@@ -48,6 +64,7 @@ class PageContinuation(BaseModel):
         " carried over from the previous page"
     )
     paragraphs: list[Paragraph] = Field(description="The article body on this page, in order")
+    reading_issues: list[str] = Field(description=READING_ISSUES)
 
 
 class KeyPoints(BaseModel):
@@ -69,7 +86,8 @@ class Article(BaseModel):
     source: str | None
     published: str | None
     summary: list[str]
-    paragraphs: list[Paragraph]
+    paragraphs: list[ArticleParagraph]
+    notes: list[str] = []
     model: str | None
     created_at: datetime
     pinned_at: datetime | None = None
@@ -87,6 +105,8 @@ class ArticleCategory(BaseModel):
 class TranslationResult:
     translation: ArticleTranslation
     model: str
+    # Page each paragraph starts on, aligned with translation.paragraphs; empty if unknown.
+    pages: list[int] = field(default_factory=list)
 
 
 class TranslatorError(Exception):
@@ -128,7 +148,7 @@ class ArticleRepository(Protocol):
     async def list(self, query: str, limit: int, category_id: UUID | None) -> list[Article]: ...
     async def restart(self, article_id: UUID) -> Article | None: ...
     async def complete(
-        self, article_id: UUID, translation: ArticleTranslation, model: str
+        self, article_id: UUID, translation: ArticleTranslation, model: str, pages: Sequence[int]
     ) -> Article | None: ...
     async def set_pinned(self, article_id: UUID, pinned: bool) -> Article | None: ...
     async def set_category(self, article_id: UUID, category_id: UUID | None) -> Article | None: ...
@@ -235,24 +255,35 @@ async def translate_article(
     except Exception:
         log.exception("translation crashed for %s", article_id)
         return await data.articles.fail(article_id, "failed")
-    return await data.articles.complete(article_id, _tidy(result.translation), result.model)
+    translation, pages = _tidy(result.translation, result.pages)
+    return await data.articles.complete(article_id, translation, result.model, pages)
 
 
 def merge_pages(
     first: ArticleTranslation, rest: list[PageContinuation], summary: list[str] | None = None
-) -> ArticleTranslation:
-    """Joins page-by-page translations in page order. A paragraph cut by a page break
-    becomes one paragraph again; summary, when given, replaces the first page's."""
+) -> tuple[ArticleTranslation, list[int]]:
+    """Joins page-by-page translations in page order and returns the page each paragraph
+    starts on. A paragraph cut by a page break becomes one paragraph again; reading
+    issues are labelled with their page; summary, when given, replaces the first page's."""
     paragraphs = [p for p in first.paragraphs if p.original.strip()]
-    for page in rest:
+    pages = [1] * len(paragraphs)
+    issues = [f"1쪽: {i}" for i in first.reading_issues] if rest else list(first.reading_issues)
+    for number, page in enumerate(rest, start=2):
         body = [p for p in page.paragraphs if p.original.strip()]
         if page.continues_previous and body and paragraphs and _joinable(paragraphs[-1], body[0]):
             paragraphs[-1] = _join(paragraphs[-1], body[0])
             body = body[1:]
         paragraphs.extend(body)
-    return first.model_copy(
-        update={"paragraphs": paragraphs, "summary": first.summary if summary is None else summary}
+        pages.extend([number] * len(body))
+        issues.extend(f"{number}쪽: {i}" for i in page.reading_issues)
+    merged = first.model_copy(
+        update={
+            "paragraphs": paragraphs,
+            "reading_issues": issues,
+            "summary": first.summary if summary is None else summary,
+        }
     )
+    return merged, pages
 
 
 def _joinable(before: Paragraph, after: Paragraph) -> bool:
@@ -271,9 +302,12 @@ def _join(before: Paragraph, after: Paragraph) -> Paragraph:
     return Paragraph(kind="paragraph", original=original, translated=translated)
 
 
-def _tidy(t: ArticleTranslation) -> ArticleTranslation:
-    paragraphs = [p for p in t.paragraphs if p.original.strip()]
-    return t.model_copy(update={"summary": t.summary[:3], "paragraphs": paragraphs})
+def _tidy(t: ArticleTranslation, pages: list[int]) -> tuple[ArticleTranslation, list[int]]:
+    """Drops empty paragraphs (and their page numbers) and extra summary points."""
+    aligned = pages if len(pages) == len(t.paragraphs) else [1] * len(t.paragraphs)
+    kept = [(p, n) for p, n in zip(t.paragraphs, aligned, strict=True) if p.original.strip()]
+    tidy = t.model_copy(update={"summary": t.summary[:3], "paragraphs": [p for p, _ in kept]})
+    return tidy, [n for _, n in kept]
 
 
 async def move_article(data: ArticleData, article_id: UUID, category_id: UUID | None) -> Article:

@@ -22,6 +22,12 @@ from anthropic.types import (
 )
 from pydantic import BaseModel, ValidationError
 
+from finchart_api.domain.article_chat import (
+    ArticleChatError,
+    ChatAnswer,
+    ChatQuestion,
+    ChatResult,
+)
 from finchart_api.domain.articles import (
     ArticleTranslation,
     KeyPoints,
@@ -98,53 +104,15 @@ def _korean_text(translation: ArticleTranslation) -> str:
     return "\n\n".join(p.translated or p.original for p in translation.paragraphs)
 
 
-class ClaudeTranslator:
+class _StructuredClaude:
+    """One streamed request whose answer must match a Pydantic schema."""
+
     def __init__(
         self, api_key: str, model: str, client: anthropic.AsyncAnthropic | None = None
     ) -> None:
         # The SDK retries rate limits, overloads and 5xx responses itself.
         self._client = client or anthropic.AsyncAnthropic(api_key=api_key, max_retries=3)
         self._model = model
-
-    async def translate(self, pdf: bytes) -> TranslationResult:
-        try:
-            pages = PdfPages(pdf)
-        except InvalidPdfError as exc:
-            raise TranslatorError("unreadable") from exc
-        first, model = await self._ask(
-            ArticleTranslation,
-            SYSTEM,
-            [_document(pages.page(0)), _text(_first_page_instruction(pages.count))],
-            MAX_OUTPUT_TOKENS,
-        )
-        if pages.count == 1:
-            return TranslationResult(translation=first, model=model)
-        rest = await self._later_pages(pages, first.title)
-        summary = await self._summarize(merge_pages(first, rest))
-        return TranslationResult(translation=merge_pages(first, rest, summary), model=model)
-
-    async def _later_pages(self, pages: PdfPages, headline: str) -> list[PageContinuation]:
-        gate = asyncio.Semaphore(PAGE_CONCURRENCY)
-
-        async def one(index: int) -> PageContinuation:
-            async with gate:
-                instruction = _later_page_instruction(index + 1, pages.count, headline)
-                page, _ = await self._ask(
-                    PageContinuation,
-                    SYSTEM,
-                    [_document(pages.page(index)), _text(instruction)],
-                    MAX_OUTPUT_TOKENS,
-                )
-                return page
-
-        # gather keeps page order; the first failure fails the whole article.
-        return list(await asyncio.gather(*(one(i) for i in range(1, pages.count))))
-
-    async def _summarize(self, translation: ArticleTranslation) -> list[str]:
-        points, _ = await self._ask(
-            KeyPoints, SUMMARY_SYSTEM, [_text(_korean_text(translation))], SUMMARY_MAX_TOKENS
-        )
-        return points.summary[:3]
 
     async def _ask(
         self,
@@ -188,3 +156,109 @@ class ClaudeTranslator:
             return schema.model_validate(json.loads(text)), message.model
         except (json.JSONDecodeError, ValidationError) as exc:
             raise TranslatorError("failed") from exc
+
+
+class ClaudeTranslator(_StructuredClaude):
+    async def translate(self, pdf: bytes) -> TranslationResult:
+        try:
+            pages = PdfPages(pdf)
+        except InvalidPdfError as exc:
+            raise TranslatorError("unreadable") from exc
+        first, model = await self._ask(
+            ArticleTranslation,
+            SYSTEM,
+            [_document(pages.page(0)), _text(_first_page_instruction(pages.count))],
+            MAX_OUTPUT_TOKENS,
+        )
+        if pages.count == 1:
+            return TranslationResult(translation=first, model=model)
+        rest = await self._later_pages(pages, first.title)
+        draft, _ = merge_pages(first, rest)
+        merged, numbers = merge_pages(first, rest, await self._summarize(draft))
+        return TranslationResult(translation=merged, model=model, pages=numbers)
+
+    async def _later_pages(self, pages: PdfPages, headline: str) -> list[PageContinuation]:
+        gate = asyncio.Semaphore(PAGE_CONCURRENCY)
+
+        async def one(index: int) -> PageContinuation:
+            async with gate:
+                instruction = _later_page_instruction(index + 1, pages.count, headline)
+                page, _ = await self._ask(
+                    PageContinuation,
+                    SYSTEM,
+                    [_document(pages.page(index)), _text(instruction)],
+                    MAX_OUTPUT_TOKENS,
+                )
+                return page
+
+        # gather keeps page order; the first failure fails the whole article.
+        return list(await asyncio.gather(*(one(i) for i in range(1, pages.count))))
+
+    async def _summarize(self, translation: ArticleTranslation) -> list[str]:
+        points, _ = await self._ask(
+            KeyPoints, SUMMARY_SYSTEM, [_text(_korean_text(translation))], SUMMARY_MAX_TOKENS
+        )
+        return points.summary[:3]
+
+
+CHAT_SYSTEM = """You help a Korean investor check and fix the Korean translation of a news \
+article they uploaded as a PDF. The input gives the article as numbered paragraphs \
+(index, kind, page, original, translated), problems noted while reading the PDF, the \
+conversation so far, the paragraphs the user selected, and the question. PDF pages the \
+selected paragraphs start on may be attached so you can read them again.
+
+- Answer in Korean, briefly and plainly.
+- When the user asks to fix or retranslate something, return fixes with the paragraph \
+index and the full corrected original and translated text. Change only the paragraphs \
+the request is about; with paragraphs selected, that means those.
+- Correct original only when an attached page shows it was misread; otherwise copy it \
+exactly. Never fill in text you cannot read: say which part is illegible instead, and \
+suggest uploading a sharper PDF (a text PDF rather than a scan or screenshot) when that \
+is the cause.
+- When asked about the file's quality, judge from the attached pages and the noted \
+problems, and say what you could and could not read.
+- Keep numbers, units, dates, tickers and percentages exact."""
+
+CHAT_MAX_TOKENS = 16_000
+
+
+def _chat_payload(question: ChatQuestion) -> str:
+    article = question.article
+    return json.dumps(
+        {
+            "title": article.title,
+            "language": article.language,
+            "paragraphs": [
+                {
+                    "index": i,
+                    "kind": p.kind,
+                    "page": p.page,
+                    "original": p.original,
+                    "translated": p.translated,
+                }
+                for i, p in enumerate(article.paragraphs)
+            ],
+            "reading_issues": article.notes,
+            "conversation": [
+                {"role": m.role, "text": m.content, "selected": m.paragraphs}
+                for m in question.history
+            ],
+            "selected_paragraphs": list(question.selected),
+            "attached_pages": sorted(question.pages),
+            "question": question.text,
+        },
+        ensure_ascii=False,
+    )
+
+
+class ClaudeArticleChat(_StructuredClaude):
+    async def answer(self, question: ChatQuestion) -> ChatResult:
+        content: list[ContentBlockParam] = []
+        for number, page in sorted(question.pages.items()):
+            content += [_text(f"PDF page {number}:"), _document(page)]
+        content.append(_text(_chat_payload(question)))
+        try:
+            answer, model = await self._ask(ChatAnswer, CHAT_SYSTEM, content, CHAT_MAX_TOKENS)
+        except TranslatorError as exc:
+            raise ArticleChatError(exc.code) from exc
+        return ChatResult(answer=answer, model=model)

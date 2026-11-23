@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     translate_model: str = "claude-haiku-5-5"
     # Both are billed per token, so each account gets a daily cap on each.
     daily_translations_per_user: int = 50
+    # Questions to the model about a translated article (also billed per token).
+    daily_article_chats_per_user: int = 100
     max_pdf_bytes: int = 20 * 1024 * 1024
     max_pdf_pages: int = 50
     data_dir: Path = Path("data")

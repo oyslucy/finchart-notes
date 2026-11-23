@@ -4,7 +4,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from finchart_api.domain.articles import Article, ArticleStatus, FailureCode, Paragraph
+from finchart_api.domain.article_chat import AppliedFix, ArticleMessage, Role
+from finchart_api.domain.articles import (
+    Article,
+    ArticleParagraph,
+    ArticleStatus,
+    FailureCode,
+)
 from finchart_api.domain.models import Card
 
 
@@ -94,7 +100,8 @@ class ArticleSummaryOut(BaseModel):
 
 
 class ArticleOut(ArticleSummaryOut):
-    paragraphs: list[Paragraph]
+    paragraphs: list[ArticleParagraph]
+    notes: list[str]
     pdf_url: str
 
     @classmethod
@@ -104,6 +111,7 @@ class ArticleOut(ArticleSummaryOut):
             {
                 **summary.model_dump(),
                 "paragraphs": article.paragraphs,
+                "notes": article.notes,
                 "pdf_url": f"/api/articles/{article.id}/pdf",
             }
         )
@@ -129,3 +137,27 @@ class CategoryOut(BaseModel):
 class ArticleSubmitOut(BaseModel):
     article: ArticleOut
     duplicate: bool
+
+
+class ChatIn(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    paragraphs: list[int] = Field(default_factory=list, max_length=30)
+
+
+class ArticleMessageOut(BaseModel):
+    id: UUID
+    role: Role
+    content: str
+    paragraphs: list[int]
+    fixes: list[AppliedFix]
+    reverted: bool
+    created_at: datetime
+
+    @classmethod
+    def from_message(cls, message: ArticleMessage) -> "ArticleMessageOut":
+        return cls.model_validate(message.model_dump(exclude={"article_id"}))
+
+
+class ChatExchangeOut(BaseModel):
+    messages: list[ArticleMessageOut]
+    article: ArticleOut

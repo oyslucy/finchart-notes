@@ -1,4 +1,5 @@
 from finchart_api.config import Settings
+from finchart_api.domain.article_chat import ArticleChat
 from finchart_api.domain.articles import Translator
 from finchart_api.llm.base import VisionProvider
 
@@ -25,6 +26,16 @@ def build_vision_provider(settings: Settings) -> VisionProvider:
         api_key=settings.gemini_api_key,
         model=settings.gemini_model,
         fallback_model=settings.gemini_fallback_model,
+    )
+
+
+def build_article_chat(settings: Settings) -> ArticleChat | None:
+    if not settings.translation_enabled:
+        return None
+    from finchart_api.llm.claude_api import ClaudeArticleChat
+
+    return ClaudeArticleChat(
+        api_key=settings.anthropic_api_key.get_secret_value(), model=settings.translate_model
     )
 
 
