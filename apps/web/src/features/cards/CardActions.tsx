@@ -6,6 +6,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Share2,
   Trash2,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -17,15 +18,18 @@ import { cx } from '../../design/cx.ts'
 import { errorMessage } from '../../lib/api.ts'
 import type { Card } from '../../lib/types.ts'
 import { useBoards } from '../boards/queries.ts'
+import { ShareDialog } from '../share/ShareDialog.tsx'
+import { cardShare } from '../share/shareText.ts'
 import { DeleteCardDialog, EditCardDialog, ReanalyzeCardDialog } from './CardDialogs.tsx'
 import { useMoveCard } from './queries.ts'
 import { useTogglePin } from './useTogglePin.ts'
 
-/** The "⋯" menu on a thumbnail: pin, edit, reanalyze, move, delete. */
+/** The "⋯" menu on a thumbnail: pin, share, edit, reanalyze, move, delete. */
 export function CardActionsMenu({ card, className }: { card: Card; className?: string }) {
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [reanalyzeOpen, setReanalyzeOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const togglePin = useTogglePin(card)
   const boards = useBoards()
   const move = useMoveCard()
@@ -50,6 +54,14 @@ export function CardActionsMenu({ card, className }: { card: Card; className?: s
       >
         <MenuItem icon={card.pinned ? PinOff : Pin} onSelect={togglePin}>
           {card.pinned ? '고정 해제' : '맨 위에 고정'}
+        </MenuItem>
+        <MenuItem
+          icon={Share2}
+          onSelect={() => {
+            setShareOpen(true)
+          }}
+        >
+          공유
         </MenuItem>
         <MenuItem
           icon={Pencil}
@@ -108,6 +120,7 @@ export function CardActionsMenu({ card, className }: { card: Card; className?: s
         </MenuItem>
       </Menu>
       <EditCardDialog card={card} open={editOpen} onOpenChange={setEditOpen} />
+      <ShareDialog open={shareOpen} onOpenChange={setShareOpen} payload={cardShare(card)} />
       <ReanalyzeCardDialog card={card} open={reanalyzeOpen} onOpenChange={setReanalyzeOpen} />
       <DeleteCardDialog
         card={card}

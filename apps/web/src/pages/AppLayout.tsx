@@ -1,4 +1,14 @@
-import { Folder, House, LayoutGrid, LogOut, Menu, Newspaper, Plus, Settings, X } from 'lucide-react'
+import {
+  ChartLine,
+  Folder,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Newspaper,
+  Plus,
+  Settings,
+  X,
+} from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useState, type SyntheticEvent } from 'react'
@@ -120,23 +130,10 @@ function SidebarContent({ username }: { username: string }) {
       </Link>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="pt-3">
-          <SidebarItem href="/" icon={House} active={pathname === '/'} asLink>
-            홈
+        <SidebarSection title="차트 분석">
+          <SidebarItem href="/" icon={ChartLine} active={pathname === '/'} asLink>
+            모든 차트
           </SidebarItem>
-          <SidebarItem
-            href="/news"
-            icon={Newspaper}
-            active={pathname.startsWith('/news') && !inCategory}
-            asLink
-          >
-            번역
-          </SidebarItem>
-          <SidebarItem href="/settings" icon={Settings} active={pathname === '/settings'} asLink>
-            설정
-          </SidebarItem>
-        </div>
-        <SidebarSection title="보드">
           {boards.isPending &&
             [0, 1, 2].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-4" />)}
           {boards.data?.map((board) => (
@@ -157,7 +154,23 @@ function SidebarContent({ username }: { username: string }) {
             />
           )}
         </SidebarSection>
-        <CategorySection pathname={pathname} />
+        <SidebarSection title="뉴스 번역">
+          <SidebarItem
+            href="/news"
+            icon={Newspaper}
+            active={pathname.startsWith('/news') && !inCategory}
+            asLink
+          >
+            모든 기사
+          </SidebarItem>
+          <CategoryItems pathname={pathname} />
+        </SidebarSection>
+      </div>
+
+      <div className="pb-1">
+        <SidebarItem href="/settings" icon={Settings} active={pathname === '/settings'} asLink>
+          설정
+        </SidebarItem>
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-border px-2 pt-2.5">
@@ -188,12 +201,12 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   )
 }
 
-function CategorySection({ pathname }: { pathname: string }) {
+function CategoryItems({ pathname }: { pathname: string }) {
   const categories = useArticleCategories()
   const [creating, setCreating] = useState(false)
 
   return (
-    <SidebarSection title="번역 카테고리">
+    <>
       {categories.isPending && [0, 1].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-4" />)}
       {categories.data?.map((category) => {
         const href = `/news/categories/${category.id}`
@@ -223,7 +236,7 @@ function CategorySection({ pathname }: { pathname: string }) {
           }}
         />
       )}
-    </SidebarSection>
+    </>
   )
 }
 

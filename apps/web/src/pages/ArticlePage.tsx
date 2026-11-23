@@ -7,6 +7,7 @@ import {
   Pin,
   PinOff,
   RotateCw,
+  Share2,
   Trash2,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -27,6 +28,8 @@ import {
   useRetryArticle,
   useToggleArticlePin,
 } from '../features/news/queries.ts'
+import { ShareDialog } from '../features/share/ShareDialog.tsx'
+import { articleShare } from '../features/share/shareText.ts'
 import { ApiError, errorMessage } from '../lib/api.ts'
 import type { Article, Paragraph } from '../lib/types.ts'
 
@@ -99,6 +102,7 @@ export default function ArticlePage() {
               원본 PDF
             </a>
             <ArticlePinButton article={data} />
+            {data.status === 'done' && <ArticleShareButton article={data} />}
             <IconButton
               icon={Trash2}
               label="삭제"
@@ -300,6 +304,23 @@ function ArticlePinButton({ article }: { article: Article }) {
       onClick={toggle}
       className={article.pinned ? 'text-accent' : undefined}
     />
+  )
+}
+
+function ArticleShareButton({ article }: { article: Article }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <IconButton
+        icon={Share2}
+        label="공유"
+        size="sm"
+        onClick={() => {
+          setOpen(true)
+        }}
+      />
+      <ShareDialog open={open} onOpenChange={setOpen} payload={articleShare(article)} />
+    </>
   )
 }
 

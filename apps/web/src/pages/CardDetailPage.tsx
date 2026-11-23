@@ -8,6 +8,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Share2,
   Trash2,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -26,6 +27,8 @@ import {
   ReanalyzeCardDialog,
 } from '../features/cards/CardDialogs.tsx'
 import { useCards, useReorderCards } from '../features/cards/queries.ts'
+import { ShareDialog } from '../features/share/ShareDialog.tsx'
+import { cardShare } from '../features/share/shareText.ts'
 import { useTogglePin } from '../features/cards/useTogglePin.ts'
 import { errorMessage } from '../lib/api.ts'
 import { CHART_TYPE_LABEL, type Card } from '../lib/types.ts'
@@ -120,6 +123,7 @@ export default function CardDetailPage() {
             />
             <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
             <PinButton card={card} />
+            <ShareButton card={card} />
             <IconButton
               icon={Pencil}
               label="수정"
@@ -236,5 +240,22 @@ function PinButton({ card }: { card: Card }) {
       className={card.pinned ? 'text-accent' : undefined}
       onClick={togglePin}
     />
+  )
+}
+
+function ShareButton({ card }: { card: Card }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <IconButton
+        icon={Share2}
+        label="공유"
+        size="sm"
+        onClick={() => {
+          setOpen(true)
+        }}
+      />
+      <ShareDialog open={open} onOpenChange={setOpen} payload={cardShare(card)} />
+    </>
   )
 }
