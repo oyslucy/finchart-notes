@@ -197,6 +197,83 @@ def test_pinned_articles_come_first(news: News) -> None:
     assert [a["filename"] for a in alice.get("/api/articles").json()] == ["newer.pdf", "older.pdf"]
 
 
+def test_categories_crud_and_owner_scope(news: News) -> None:
+    alice, bob = news.user("alice"), news.user("bob")
+
+    macro = alice.post("/api/article-categories", json={"title": "매크로"}).json()
+    alice.post("/api/article-categories", json={"title": "반도체"})
+    renamed = alice.patch(f"/api/article-categories/{macro['id']}", json={"title": "거시"})
+
+    assert renamed.status_code == 200 and renamed.json()["title"] == "거시"
+    titles = [c["title"] for c in alice.get("/api/article-categories").json()]
+    assert titles == ["거시", "반도체"]
+    assert bob.get("/api/article-categories").json() == []
+    assert (
+        bob.patch(f"/api/article-categories/{macro['id']}", json={"title": "x"}).status_code == 404
+    )
+    assert bob.delete(f"/api/article-categories/{macro['id']}").status_code == 404
+    assert alice.post("/api/article-categories", json={"title": ""}).status_code == 422
+
+
+def test_upload_into_category_and_filter(news: News) -> None:
+    alice = news.user("alice")
+    cat = alice.post("/api/article-categories", json={"title": "매크로"}).json()["id"]
+
+    r = alice.post(
+        "/api/articles",
+        files={"pdf": ("in.pdf", make_pdf(1), "application/pdf")},
+        data={"category_id": cat},
+    )
+    upload(alice, make_pdf(2), name="out.pdf")
+
+    assert r.status_code == 202 and r.json()["article"]["category_id"] == cat
+    listed = alice.get("/api/articles", params={"category_id": cat}).json()
+    assert [a["filename"] for a in listed] == ["in.pdf"]
+    assert len(alice.get("/api/articles").json()) == 2
+
+
+def test_upload_rejects_foreign_category(news: News) -> None:
+    alice, bob = news.user("alice"), news.user("bob")
+    cat = alice.post("/api/article-categories", json={"title": "매크로"}).json()["id"]
+
+    r = bob.post(
+        "/api/articles",
+        files={"pdf": ("x.pdf", make_pdf(), "application/pdf")},
+        data={"category_id": cat},
+    )
+
+    assert r.status_code == 404
+    assert news.translator.calls == 0
+
+
+def test_move_article_between_categories(news: News) -> None:
+    alice, bob = news.user("alice"), news.user("bob")
+    cat = alice.post("/api/article-categories", json={"title": "매크로"}).json()["id"]
+    bob_cat = bob.post("/api/article-categories", json={"title": "b"}).json()["id"]
+    article = upload(alice, make_pdf()).json()["article"]["id"]
+
+    moved = alice.patch(f"/api/articles/{article}", json={"category_id": cat})
+    pinned = alice.patch(f"/api/articles/{article}", json={"pinned": True})
+
+    assert moved.status_code == 200 and moved.json()["category_id"] == cat
+    assert pinned.json()["category_id"] == cat and pinned.json()["pinned"] is True
+    assert alice.patch(f"/api/articles/{article}", json={"category_id": bob_cat}).status_code == 404
+    cleared = alice.patch(f"/api/articles/{article}", json={"category_id": None})
+    assert cleared.json()["category_id"] is None
+
+
+def test_deleting_category_keeps_its_articles(news: News) -> None:
+    alice = news.user("alice")
+    cat = alice.post("/api/article-categories", json={"title": "매크로"}).json()["id"]
+    article = upload(alice, make_pdf()).json()["article"]["id"]
+    alice.patch(f"/api/articles/{article}", json={"category_id": cat})
+
+    assert alice.delete(f"/api/article-categories/{cat}").status_code == 204
+
+    kept = alice.get(f"/api/articles/{article}")
+    assert kept.status_code == 200 and kept.json()["category_id"] is None
+
+
 async def test_restart_marks_unfinished_translations_interrupted(tmp_path: Path) -> None:
     news = News(tmp_path)
     alice = news.user("alice")
@@ -205,7 +282,7 @@ async def test_restart_marks_unfinished_translations_interrupted(tmp_path: Path)
     with db.connect() as conn:
         owner = UUID(conn.execute("select id from users").fetchone()[0])
 
-    await SqliteArticles(db, owner).insert_pending("a.pdf", "x/a.pdf", "abc", 1)
+    await SqliteArticles(db, owner).insert_pending("a.pdf", "x/a.pdf", "abc", 1, None)
 
     restarted = News(tmp_path)
     alice = TestClient(restarted.app)

@@ -15,6 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from finchart_api.domain.analysis import ChartAnalysis
 from finchart_api.domain.articles import (
     Article,
+    ArticleCategory,
     ArticleData,
     ArticleTranslation,
     DuplicateArticleError,
@@ -76,6 +77,16 @@ _MIGRATIONS: list[str] = [
        )""",
     "create index translation_log_owner_idx on translation_log (owner_id, created_at)",
     "alter table articles add column pinned_at text",
+    """create table article_categories (
+         id          text primary key,
+         owner_id    text not null references users(id) on delete cascade,
+         title       text not null check (length(title) between 1 and 200),
+         created_at  text not null
+       )""",
+    "create index article_categories_owner_idx on article_categories (owner_id, created_at)",
+    # Deleting a category keeps its articles; they become uncategorized.
+    "alter table articles add column category_id text"
+    " references article_categories(id) on delete set null",
 ]
 SCHEMA_VERSION = 1 + len(_MIGRATIONS)
 # Pinned cards first (most recently pinned on top), then the user's order.
@@ -519,16 +530,29 @@ class SqliteArticles:
         return result
 
     async def insert_pending(
-        self, filename: str, pdf_path: str, sha256: str, page_count: int
+        self, filename: str, pdf_path: str, sha256: str, page_count: int, category_id: UUID | None
     ) -> Article:
+        category = None if category_id is None else str(category_id)
+
         def op(conn: sqlite3.Connection) -> Article:
             now = _now()
+            if category is not None and not _owns_category(conn, self._owner, category):
+                raise PermissionError("category not owned by caller")
             try:
                 row = conn.execute(
                     """insert into articles (id, owner_id, filename, pdf_path, pdf_sha256,
-                         page_count, status, created_at)
-                       values (?, ?, ?, ?, ?, ?, 'pending', ?) returning *""",
-                    (str(uuid4()), self._owner, filename, pdf_path, sha256, page_count, now),
+                         page_count, status, created_at, category_id)
+                       values (?, ?, ?, ?, ?, ?, 'pending', ?, ?) returning *""",
+                    (
+                        str(uuid4()),
+                        self._owner,
+                        filename,
+                        pdf_path,
+                        sha256,
+                        page_count,
+                        now,
+                        category,
+                    ),
                 ).fetchone()
             except sqlite3.IntegrityError as exc:
                 raise DuplicateArticleError(sha256) from exc
@@ -548,16 +572,18 @@ class SqliteArticles:
             "select * from articles where id = ? and owner_id = ?", (str(article_id), self._owner)
         )
 
-    async def list(self, query: str, limit: int) -> list[Article]:
+    async def list(self, query: str, limit: int, category_id: UUID | None) -> list[Article]:
         like = f"%{query}%"
+        category = None if category_id is None else str(category_id)
 
         def op(conn: sqlite3.Connection) -> list[Article]:
             rows = conn.execute(
                 f"""select * from articles where owner_id = ?
+                     and (? is null or category_id = ?)
                      and (? = '' or title like ? or title_ko like ? or source like ?
                           or filename like ? or summary like ? or paragraphs like ?)
                    order by {_RECENT_ORDER} limit ?""",
-                (self._owner, query, like, like, like, like, like, like, limit),
+                (self._owner, category, category, query, *[like] * 6, limit),
             )
             return [_article(r) for r in rows]
 
@@ -607,6 +633,21 @@ class SqliteArticles:
             (_now() if pinned else None, str(article_id), self._owner),
         )
 
+    async def set_category(self, article_id: UUID, category_id: UUID | None) -> Article | None:
+        category = None if category_id is None else str(category_id)
+
+        def op(conn: sqlite3.Connection) -> Article | None:
+            if category is not None and not _owns_category(conn, self._owner, category):
+                return None
+            row = conn.execute(
+                "update articles set category_id = ? where id = ? and owner_id = ? returning *",
+                (category, str(article_id), self._owner),
+            ).fetchone()
+            return _article(row) if row else None
+
+        result: Article | None = await self._db.run(op)
+        return result
+
     async def fail(self, article_id: UUID, code: FailureCode) -> Article | None:
         return await self._one(
             "update articles set status = 'failed', error = ? where id = ? and owner_id = ?"
@@ -634,6 +675,73 @@ class SqliteArticles:
 
 def _log_translation(conn: sqlite3.Connection, owner: str, at: str) -> None:
     conn.execute("insert into translation_log (owner_id, created_at) values (?, ?)", (owner, at))
+
+
+def _owns_category(conn: sqlite3.Connection, owner: str, category_id: str) -> bool:
+    row = conn.execute(
+        "select 1 from article_categories where id = ? and owner_id = ?", (category_id, owner)
+    ).fetchone()
+    return row is not None
+
+
+def _category(row: sqlite3.Row) -> ArticleCategory:
+    return ArticleCategory.model_validate(dict(row))
+
+
+class SqliteArticleCategories:
+    def __init__(self, db: Database, owner: UUID) -> None:
+        self._db, self._owner = db, str(owner)
+
+    async def _one(self, sql: str, params: tuple[Any, ...]) -> ArticleCategory | None:
+        def op(conn: sqlite3.Connection) -> ArticleCategory | None:
+            row = conn.execute(sql, params).fetchone()
+            return _category(row) if row else None
+
+        result: ArticleCategory | None = await self._db.run(op)
+        return result
+
+    async def create(self, title: str) -> ArticleCategory:
+        created = await self._one(
+            """insert into article_categories (id, owner_id, title, created_at)
+               values (?, ?, ?, ?) returning *""",
+            (str(uuid4()), self._owner, title, _now()),
+        )
+        assert created is not None
+        return created
+
+    async def list_all(self) -> list[ArticleCategory]:
+        def op(conn: sqlite3.Connection) -> list[ArticleCategory]:
+            rows = conn.execute(
+                "select * from article_categories where owner_id = ? order by created_at",
+                (self._owner,),
+            )
+            return [_category(r) for r in rows]
+
+        result: list[ArticleCategory] = await self._db.run(op)
+        return result
+
+    async def get(self, category_id: UUID) -> ArticleCategory | None:
+        return await self._one(
+            "select * from article_categories where id = ? and owner_id = ?",
+            (str(category_id), self._owner),
+        )
+
+    async def rename(self, category_id: UUID, title: str) -> ArticleCategory | None:
+        return await self._one(
+            "update article_categories set title = ? where id = ? and owner_id = ? returning *",
+            (title, str(category_id), self._owner),
+        )
+
+    async def delete(self, category_id: UUID) -> bool:
+        def op(conn: sqlite3.Connection) -> bool:
+            cur = conn.execute(
+                "delete from article_categories where id = ? and owner_id = ?",
+                (str(category_id), self._owner),
+            )
+            return cur.rowcount > 0
+
+        result: bool = await self._db.run(op)
+        return result
 
 
 class FileStorage:
@@ -697,5 +805,6 @@ def sqlite_article_data(db: Database, owner: UUID) -> ArticleData:
     return ArticleData(
         owner_id=owner,
         articles=SqliteArticles(db, owner),
+        categories=SqliteArticleCategories(db, owner),
         files=FileStorage(db.images_dir, owner),
     )

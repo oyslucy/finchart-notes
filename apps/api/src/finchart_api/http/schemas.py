@@ -83,6 +83,7 @@ class ArticleSummaryOut(BaseModel):
     summary: list[str]
     created_at: datetime
     pinned: bool
+    category_id: UUID | None
 
     @classmethod
     def from_article(cls, article: Article) -> "ArticleSummaryOut":
@@ -109,7 +110,20 @@ class ArticleOut(ArticleSummaryOut):
 
 
 class ArticlePatch(BaseModel):
-    pinned: bool
+    """Only the fields sent are changed; category_id null means uncategorized."""
+
+    pinned: bool | None = None
+    category_id: UUID | None = None
+
+
+class CategoryIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class CategoryOut(BaseModel):
+    id: UUID
+    title: str
+    created_at: datetime
 
 
 class ArticleSubmitOut(BaseModel):

@@ -7,6 +7,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     File,
+    Form,
     HTTPException,
     Response,
     UploadFile,
@@ -16,10 +17,13 @@ from fastapi.responses import FileResponse
 
 from finchart_api.domain.articles import (
     Article,
+    ArticleCategory,
     ArticleData,
     ArticleNotFoundError,
+    CategoryNotFoundError,
     Translator,
     delete_article,
+    move_article,
     retry_article,
     submit_article,
     translate_article,
@@ -38,6 +42,8 @@ from finchart_api.http.schemas import (
     ArticlePatch,
     ArticleSubmitOut,
     ArticleSummaryOut,
+    CategoryIn,
+    CategoryOut,
     QuotaOut,
 )
 from finchart_api.infra.sqlite import Database, FileStorage, sqlite_article_data
@@ -73,6 +79,39 @@ def _out(article: Article) -> ArticleOut:
     return ArticleOut.from_article(article)
 
 
+def _category_out(category: ArticleCategory) -> CategoryOut:
+    return CategoryOut.model_validate(category.model_dump())
+
+
+def _category_missing() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "category not found")
+
+
+@router.post("/article-categories", status_code=status.HTTP_201_CREATED)
+async def create_category(body: CategoryIn, data: ArticleDataDep) -> CategoryOut:
+    return _category_out(await data.categories.create(body.title))
+
+
+@router.get("/article-categories")
+async def list_categories(data: ArticleDataDep) -> list[CategoryOut]:
+    return [_category_out(c) for c in await data.categories.list_all()]
+
+
+@router.patch("/article-categories/{category_id}")
+async def rename_category(category_id: UUID, body: CategoryIn, data: ArticleDataDep) -> CategoryOut:
+    category = await data.categories.rename(category_id, body.title)
+    if category is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "category not found")
+    return _category_out(category)
+
+
+@router.delete("/article-categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_category(category_id: UUID, data: ArticleDataDep) -> Response:
+    if not await data.categories.delete(category_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "category not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/articles/quota")
 async def get_translation_quota(services: ServicesDep, data: ArticleDataDep) -> QuotaOut:
     usage = await translation_usage(data, services.settings.daily_translations_per_user)
@@ -90,6 +129,7 @@ async def upload_article(
     data: ArticleDataDep,
     background: BackgroundTasks,
     response: Response,
+    category_id: Annotated[UUID | None, Form()] = None,
 ) -> ArticleSubmitOut:
     settings = services.settings
     if not services.upload_limiter.allow(str(account.id)):
@@ -100,7 +140,12 @@ async def upload_article(
     try:
         pages = validate_pdf_upload(content, settings.max_pdf_bytes, settings.max_pdf_pages)
         result = await submit_article(
-            data, content, pdf.filename or "", pages, settings.daily_translations_per_user
+            data,
+            content,
+            pdf.filename or "",
+            pages,
+            settings.daily_translations_per_user,
+            category_id,
         )
     except UploadTooLargeError as exc:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "pdf too large") from exc
@@ -110,6 +155,8 @@ async def upload_article(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "too_many_pages") from exc
     except DailyQuotaExceededError as exc:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "daily_quota") from exc
+    except CategoryNotFoundError as exc:
+        raise _category_missing() from exc
     if result.duplicate:
         response.status_code = status.HTTP_200_OK
     else:
@@ -118,8 +165,10 @@ async def upload_article(
 
 
 @router.get("/articles")
-async def list_articles(data: ArticleDataDep, q: str = "") -> list[ArticleSummaryOut]:
-    articles = await data.articles.list(q.strip()[:100], LIST_LIMIT)
+async def list_articles(
+    data: ArticleDataDep, q: str = "", category_id: UUID | None = None
+) -> list[ArticleSummaryOut]:
+    articles = await data.articles.list(q.strip()[:100], LIST_LIMIT, category_id)
     return [ArticleSummaryOut.from_article(a) for a in articles]
 
 
@@ -133,7 +182,16 @@ async def get_article(article_id: UUID, data: ArticleDataDep) -> ArticleOut:
 
 @router.patch("/articles/{article_id}")
 async def update_article(article_id: UUID, body: ArticlePatch, data: ArticleDataDep) -> ArticleOut:
-    article = await data.articles.set_pinned(article_id, body.pinned)
+    article = await data.articles.get(article_id)
+    try:
+        if article is not None and "category_id" in body.model_fields_set:
+            article = await move_article(data, article_id, body.category_id)
+        if article is not None and body.pinned is not None:
+            article = await data.articles.set_pinned(article_id, body.pinned)
+    except CategoryNotFoundError as exc:
+        raise _category_missing() from exc
+    except ArticleNotFoundError:
+        article = None
     if article is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "article not found")
     return _out(article)

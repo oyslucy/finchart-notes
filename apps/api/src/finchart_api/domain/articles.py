@@ -59,6 +59,14 @@ class Article(BaseModel):
     model: str | None
     created_at: datetime
     pinned_at: datetime | None = None
+    category_id: UUID | None = None
+
+
+class ArticleCategory(BaseModel):
+    id: UUID
+    owner_id: UUID
+    title: str
+    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -85,18 +93,31 @@ class ArticleNotFoundError(LookupError):
     pass
 
 
+class CategoryNotFoundError(LookupError):
+    pass
+
+
+class ArticleCategoryRepository(Protocol):
+    async def create(self, title: str) -> ArticleCategory: ...
+    async def list_all(self) -> list[ArticleCategory]: ...
+    async def get(self, category_id: UUID) -> ArticleCategory | None: ...
+    async def rename(self, category_id: UUID, title: str) -> ArticleCategory | None: ...
+    async def delete(self, category_id: UUID) -> bool: ...
+
+
 class ArticleRepository(Protocol):
     async def insert_pending(
-        self, filename: str, pdf_path: str, sha256: str, page_count: int
+        self, filename: str, pdf_path: str, sha256: str, page_count: int, category_id: UUID | None
     ) -> Article: ...
     async def find_by_sha(self, sha256: str) -> Article | None: ...
     async def get(self, article_id: UUID) -> Article | None: ...
-    async def list(self, query: str, limit: int) -> list[Article]: ...
+    async def list(self, query: str, limit: int, category_id: UUID | None) -> list[Article]: ...
     async def restart(self, article_id: UUID) -> Article | None: ...
     async def complete(
         self, article_id: UUID, translation: ArticleTranslation, model: str
     ) -> Article | None: ...
     async def set_pinned(self, article_id: UUID, pinned: bool) -> Article | None: ...
+    async def set_category(self, article_id: UUID, category_id: UUID | None) -> Article | None: ...
     async def fail(self, article_id: UUID, code: FailureCode) -> Article | None: ...
     async def delete(self, article_id: UUID) -> Article | None: ...
     async def translations_since(self, since: datetime) -> int: ...
@@ -112,6 +133,7 @@ class ArticleFiles(Protocol):
 class ArticleData:
     owner_id: UUID
     articles: ArticleRepository
+    categories: ArticleCategoryRepository
     files: ArticleFiles
 
 
@@ -132,10 +154,22 @@ async def _ensure_quota(data: ArticleData, daily_quota: int) -> None:
         raise DailyQuotaExceededError(daily_quota)
 
 
+async def _ensure_category(data: ArticleData, category_id: UUID | None) -> None:
+    if category_id is not None and await data.categories.get(category_id) is None:
+        raise CategoryNotFoundError(category_id)
+
+
 async def submit_article(
-    data: ArticleData, pdf: bytes, filename: str, page_count: int, daily_quota: int
+    data: ArticleData,
+    pdf: bytes,
+    filename: str,
+    page_count: int,
+    daily_quota: int,
+    category_id: UUID | None = None,
 ) -> ArticleSubmission:
-    """Stores the PDF and a pending article; the caller runs translate_article next."""
+    """Stores the PDF and a pending article; the caller runs translate_article next.
+    A duplicate keeps the category it already has."""
+    await _ensure_category(data, category_id)
     sha = sha256_hex(pdf)
     existing = await data.articles.find_by_sha(sha)
     if existing is not None:
@@ -145,7 +179,7 @@ async def submit_article(
     await data.files.upload(path, pdf, "application/pdf")
     name = filename.strip()[:200] or "article.pdf"
     try:
-        article = await data.articles.insert_pending(name, path, sha, page_count)
+        article = await data.articles.insert_pending(name, path, sha, page_count, category_id)
     except DuplicateArticleError:
         winner = await data.articles.find_by_sha(sha)
         if winner is None:
@@ -193,6 +227,15 @@ async def translate_article(
 def _tidy(t: ArticleTranslation) -> ArticleTranslation:
     paragraphs = [p for p in t.paragraphs if p.original.strip()]
     return t.model_copy(update={"summary": t.summary[:3], "paragraphs": paragraphs})
+
+
+async def move_article(data: ArticleData, article_id: UUID, category_id: UUID | None) -> Article:
+    """Puts an article in a category; None leaves it uncategorized."""
+    await _ensure_category(data, category_id)
+    article = await data.articles.set_category(article_id, category_id)
+    if article is None:
+        raise ArticleNotFoundError(article_id)
+    return article
 
 
 async def delete_article(data: ArticleData, article_id: UUID) -> bool:
