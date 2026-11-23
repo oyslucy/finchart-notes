@@ -1,6 +1,6 @@
 import io
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
 
@@ -21,3 +21,23 @@ def pdf_page_count(data: bytes) -> int:
     if encrypted:
         raise InvalidPdfError("encrypted")
     return pages
+
+
+class PdfPages:
+    """One-page PDFs cut from a document on demand, so only a few sit in memory at once."""
+
+    def __init__(self, data: bytes) -> None:
+        try:
+            self._reader = PdfReader(io.BytesIO(data))
+            self.count = len(self._reader.pages)
+        except (PdfReadError, ValueError, KeyError, TypeError) as exc:
+            raise InvalidPdfError("unreadable") from exc
+        if self.count == 0:
+            raise InvalidPdfError("no pages")
+
+    def page(self, index: int) -> bytes:
+        writer = PdfWriter()
+        writer.add_page(self._reader.pages[index])
+        buf = io.BytesIO()
+        writer.write(buf)
+        return buf.getvalue()

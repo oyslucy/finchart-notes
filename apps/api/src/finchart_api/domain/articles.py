@@ -40,6 +40,20 @@ class ArticleTranslation(BaseModel):
     paragraphs: list[Paragraph] = Field(description="The article body in reading order")
 
 
+class PageContinuation(BaseModel):
+    """What the model returns for page 2 onward of a PDF."""
+
+    continues_previous: bool = Field(
+        description="true when the page starts in the middle of a sentence or paragraph"
+        " carried over from the previous page"
+    )
+    paragraphs: list[Paragraph] = Field(description="The article body on this page, in order")
+
+
+class KeyPoints(BaseModel):
+    summary: list[str] = Field(description="Up to three one-sentence Korean key points")
+
+
 class Article(BaseModel):
     id: UUID
     owner_id: UUID
@@ -222,6 +236,39 @@ async def translate_article(
         log.exception("translation crashed for %s", article_id)
         return await data.articles.fail(article_id, "failed")
     return await data.articles.complete(article_id, _tidy(result.translation), result.model)
+
+
+def merge_pages(
+    first: ArticleTranslation, rest: list[PageContinuation], summary: list[str] | None = None
+) -> ArticleTranslation:
+    """Joins page-by-page translations in page order. A paragraph cut by a page break
+    becomes one paragraph again; summary, when given, replaces the first page's."""
+    paragraphs = [p for p in first.paragraphs if p.original.strip()]
+    for page in rest:
+        body = [p for p in page.paragraphs if p.original.strip()]
+        if page.continues_previous and body and paragraphs and _joinable(paragraphs[-1], body[0]):
+            paragraphs[-1] = _join(paragraphs[-1], body[0])
+            body = body[1:]
+        paragraphs.extend(body)
+    return first.model_copy(
+        update={"paragraphs": paragraphs, "summary": first.summary if summary is None else summary}
+    )
+
+
+def _joinable(before: Paragraph, after: Paragraph) -> bool:
+    return before.kind == "paragraph" and after.kind == "paragraph"
+
+
+def _join(before: Paragraph, after: Paragraph) -> Paragraph:
+    # A word hyphenated across the break joins without a space.
+    hyphenated = before.original.rstrip().endswith("-")
+    original = (
+        before.original.rstrip()[:-1] + after.original.lstrip()
+        if hyphenated
+        else f"{before.original.rstrip()} {after.original.lstrip()}"
+    )
+    translated = " ".join(t for t in (before.translated.strip(), after.translated.strip()) if t)
+    return Paragraph(kind="paragraph", original=original, translated=translated)
 
 
 def _tidy(t: ArticleTranslation) -> ArticleTranslation:

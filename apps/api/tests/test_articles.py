@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,9 +8,16 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from finchart_api.config import Settings
-from finchart_api.domain.articles import TranslatorError
+from finchart_api.domain.articles import (
+    ArticleTranslation,
+    PageContinuation,
+    Paragraph,
+    TranslatorError,
+    merge_pages,
+)
 from finchart_api.infra.sqlite import Database, SqliteArticles
 from finchart_api.llm.claude_api import ClaudeTranslator
 from finchart_api.main import create_app
@@ -308,20 +317,37 @@ class _Stream:
         return self.message
 
 
-def _client(text: str, stop_reason: str = "end_turn") -> Any:
-    message = SimpleNamespace(
+def _message(text: str, stop_reason: str = "end_turn") -> Any:
+    return SimpleNamespace(
         model="claude-haiku-4-5-20251001",
         stop_reason=stop_reason,
         content=[SimpleNamespace(type="text", text=text)],
         usage=SimpleNamespace(input_tokens=1000, output_tokens=500),
     )
+
+
+def _client(text: str, stop_reason: str = "end_turn") -> Any:
+    return _routing_client(lambda _call: _message(text, stop_reason))
+
+
+def _routing_client(answer: Any) -> Any:
+    """A stub whose reply depends on the request, e.g. which schema it asks for."""
     calls: list[dict[str, Any]] = []
 
     def stream(**kwargs: Any) -> _Stream:
         calls.append(kwargs)
-        return _Stream(message)
+        return _Stream(answer(kwargs))
 
     return SimpleNamespace(messages=SimpleNamespace(stream=stream), calls=calls)
+
+
+def _schema_keys(call: dict[str, Any]) -> set[str]:
+    return set(call["output_config"]["format"]["schema"]["properties"])
+
+
+def _pages_in(call: dict[str, Any]) -> int:
+    block = call["messages"][0]["content"][0]
+    return len(PdfReader(io.BytesIO(base64.b64decode(block["source"]["data"]))).pages)
 
 
 async def test_claude_translator_sends_pdf_and_parses_json() -> None:
@@ -349,3 +375,86 @@ async def test_claude_translator_reports_truncation_and_bad_json() -> None:
 
     assert too_long.value.code == "too_long"
     assert failed.value.code == "failed"
+
+
+def _para(original: str, translated: str = "", kind: str = "paragraph") -> Paragraph:
+    return Paragraph.model_validate({"kind": kind, "original": original, "translated": translated})
+
+
+async def test_claude_translator_translates_every_page_and_summarises() -> None:
+    first = make_translation().model_copy(
+        update={"paragraphs": [_para("The Fed held rates and sig-", "연준은 금리를 동결하고")]}
+    )
+    page2 = PageContinuation(
+        continues_previous=True,
+        paragraphs=[
+            _para("naled patience.", "인내를 시사했다."),
+            _para("Outlook", "전망", "heading"),
+        ],
+    )
+    page3 = PageContinuation(
+        continues_previous=False, paragraphs=[_para("Markets rose.", "증시는 올랐다.")]
+    )
+
+    def answer(call: dict[str, Any]) -> Any:
+        keys = _schema_keys(call)
+        if keys == {"summary"}:
+            return _message(json.dumps({"summary": ["전체 요약"]}))
+        if "title" in keys:
+            return _message(first.model_dump_json())
+        page = page2 if "page 2 of 3" in call["messages"][0]["content"][1]["text"] else page3
+        return _message(page.model_dump_json())
+
+    client = _routing_client(answer)
+    translator = ClaudeTranslator(api_key="k", model="m", client=client)
+
+    result = await translator.translate(make_pdf(3))
+
+    t = result.translation
+    assert [p.original for p in t.paragraphs] == [
+        "The Fed held rates and signaled patience.",
+        "Outlook",
+        "Markets rose.",
+    ]
+    assert t.paragraphs[0].translated == "연준은 금리를 동결하고 인내를 시사했다."
+    assert t.summary == ["전체 요약"] and t.title_ko == "연준, 금리 동결"
+    page_calls = [c for c in client.calls if _schema_keys(c) != {"summary"}]
+    assert len(page_calls) == 3 and all(_pages_in(c) == 1 for c in page_calls)
+    assert any(
+        'headlined "Fed holds rates"' in c["messages"][0]["content"][1]["text"] for c in page_calls
+    )
+
+
+async def test_claude_translator_fails_when_any_page_fails() -> None:
+    def answer(call: dict[str, Any]) -> Any:
+        if "title" in _schema_keys(call):
+            return _message(make_translation().model_dump_json())
+        return _message('{"paragraphs":', "max_tokens")
+
+    translator = ClaudeTranslator(api_key="k", model="m", client=_routing_client(answer))
+
+    with pytest.raises(TranslatorError) as error:
+        await translator.translate(make_pdf(2))
+
+    assert error.value.code == "too_long"
+
+
+async def test_single_page_pdf_makes_one_request() -> None:
+    client = _client(make_translation().model_dump_json())
+    translator = ClaudeTranslator(api_key="k", model="m", client=client)
+
+    await translator.translate(make_pdf(1))
+
+    assert len(client.calls) == 1
+
+
+def test_merge_keeps_page_breaks_that_start_new_paragraphs() -> None:
+    first = ArticleTranslation.model_validate(
+        {**make_translation().model_dump(), "paragraphs": [_para("A.", "가.").model_dump()]}
+    )
+    rest = [PageContinuation(continues_previous=False, paragraphs=[_para("B.", "나.")])]
+
+    merged = merge_pages(first, rest)
+
+    assert [p.original for p in merged.paragraphs] == ["A.", "B."]
+    assert merged.summary == first.summary

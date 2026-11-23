@@ -46,7 +46,7 @@ Oracle Cloud Always Free VM (VM.Standard.E2.1.Micro, RAM 1 GB)
 1. **검사**: 20 MB 이하, `%PDF-`로 시작하고 암호가 없어야 하며, 30쪽 이하여야 한다. 쪽수는 `pypdf`로 페이지 트리만 읽어 센다(렌더링하지 않는다).
 2. **제한**: 사용자별 분당 업로드 수(카드와 공유)와 하루 번역 횟수(`translation_log`, 기본 10회)를 확인한다. 번역은 토큰 단위로 과금되므로 차트 분석과 별도로 센다. 실패한 시도와 다시 시도도 1회로 센다.
 3. **저장**: PDF의 SHA-256이 이미 있으면 기존 기사를 `duplicate: true`로 돌려준다. 없으면 `/data/images/{owner_id}/articles/{sha256}.pdf`에 저장하고, `articles`에 `pending` 행을 만든 뒤 `202`를 반환한다.
-4. **번역(백그라운드)**: `Translator.translate(pdf)`가 PDF를 Claude API에 문서 블록으로 보낸다. 응답은 JSON 스키마(structured output)로 받는다: 언어, 원제, 한국어 제목, 매체, 발행일, 요약 3줄, 문단 목록(`kind`, `original`, `translated`). 출력이 길어 스트리밍으로 받는다. SDK가 429, 과부하, 5xx를 재시도한다.
+4. **번역(백그라운드)**: `Translator.translate(pdf)`가 PDF를 쪽 단위로 나눠(pypdf, 렌더링 없음) 한 쪽씩 Claude API에 문서 블록으로 보낸다. 통째로 보내면 모델이 첫 쪽만 쓰고 정상 종료하는 경우가 있었기 때문이다. 1쪽에서 언어, 원제, 한국어 제목, 매체, 발행일과 본문을 받고, 2쪽부터는 그 제목을 알려 주며 최대 4쪽씩 동시에 본문만 받는다. 쪽 경계에서 잘린 문단은 하나로 합치고, 2쪽 이상이면 합친 번역으로 요약 3줄을 따로 받는다. 응답은 JSON 스키마(structured output)로, 스트리밍으로 받는다. SDK가 429, 과부하, 5xx를 재시도하고, 한 쪽이라도 실패하면 기사 전체를 실패로 기록한다. 하루 번역 횟수는 쪽 수와 관계없이 기사당 1회로 센다.
 5. **결과**: 성공하면 `done`, 실패하면 `failed`와 사유(`too_long`, `unreadable`, `failed`)를 기록한다. 서버가 번역 도중 재시작되면 시작 시 `pending`을 `failed`(`interrupted`)로 바꾼다. 웹은 `pending`인 기사가 있는 동안 목록을 폴링한다.
 
 ## 코드 구조

@@ -150,7 +150,7 @@ export function errorMessage(error: unknown): string {
     if (error.status === 415 && error.message === 'only pdf') return 'PDF 파일만 올릴 수 있습니다.'
     if (error.status === 415) return 'PNG, JPEG, WebP 이미지만 올릴 수 있습니다.'
     if (error.status === 422 && error.message === 'too_many_pages')
-      return '쪽수가 너무 많습니다. 30쪽 이하 PDF로 올려 주세요.'
+      return '쪽수가 너무 많습니다. 50쪽 이하 PDF로 올려 주세요.'
     if (error.status === 503 && error.message === 'translation_disabled')
       return '뉴스 번역 기능이 아직 설정되지 않았습니다.'
     if (error.status === 429 && error.message === 'daily_quota')
