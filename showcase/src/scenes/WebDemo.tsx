@@ -15,11 +15,11 @@ import './web.css'
 // Real words: the address, the upload hint, three boards, the file name, and the
 // new card's title and meta. Every other card is filler.
 
-type Ghost = { on: boolean; dropped: boolean; off: Point; at: Point }
+export type Ghost = { on: boolean; dropped: boolean; off: Point; at: Point }
 type Crop = 'none' | 'frame' | 'zoom'
 type S = { added: boolean; crop: Crop; done: boolean; ghost: Ghost }
 
-const GHOST: Ghost = { on: false, dropped: false, off: { x: 0, y: 0 }, at: { x: 0, y: 0 } }
+export const GHOST: Ghost = { on: false, dropped: false, off: { x: 0, y: 0 }, at: { x: 0, y: 0 } }
 const initial: S = { added: false, crop: 'none', done: false, ghost: GHOST }
 const poster: S = { added: true, crop: 'zoom', done: true, ghost: GHOST }
 
@@ -215,7 +215,7 @@ function Screenshot({ scale }: { scale: number }) {
 }
 
 /** From the Upload gold: the drag image rides the cursor and lights any [data-drop] under it. */
-function DragImage({ ghost, children }: { ghost: Ghost; children: ReactNode }) {
+export function DragImage({ ghost, children }: { ghost: Ghost; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const over = useRef<HTMLElement | null>(null)
   const following = ghost.on && !ghost.dropped

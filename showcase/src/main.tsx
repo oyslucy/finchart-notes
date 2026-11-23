@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client'
 
 import TelegramDemo from './scenes/TelegramDemo'
 import WebDemo from './scenes/WebDemo'
+import NewsDemo from './scenes/NewsDemo'
+import ChatDemo from './scenes/ChatDemo'
 import './page.css'
 
-const SCENES = { web: WebDemo, telegram: TelegramDemo } as const
+const SCENES = { web: WebDemo, telegram: TelegramDemo, news: NewsDemo, chat: ChatDemo } as const
 type Name = keyof typeof SCENES
 
 // ?capture=<scene> renders one stage alone on a white page, for filming.

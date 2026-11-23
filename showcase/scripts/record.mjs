@@ -46,12 +46,19 @@ const start = Date.now()
 const frames = Math.round(ms / step)
 for (let i = 0; i < frames; i++) {
   await page.waitForTimeout(Math.max(0, start + i * step * slow - Date.now()))
-  await stage.screenshot({ path: `${dir}/${String(i).padStart(4, '0')}.png`, animations: 'allow' })
+  // JPEG has no alpha, so every frame is flattened onto the page's white: alpha in an
+  // RGBA PNG became the GIF's transparent color and parts of the scene dropped out.
+  await stage.screenshot({ path: `${dir}/${String(i).padStart(4, '0')}.jpg`, type: 'jpeg', quality: 95, animations: 'allow' })
 }
 await browser.close()
 
 const ffmpeg = execFileSync('uv', ['run', '--quiet', '--with', 'imageio-ffmpeg', 'python', '-c', 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())']).toString().trim()
-const filter = `scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`
+// -reinit_filter 0: if the input format ever changes mid-sequence, ffmpeg would rebuild
+// the graph and drop the frames palettegen had buffered (a recording lost its start).
+const scale = `scale=${width}:-1:flags=lanczos`
+const palette = `${dir}/palette.png`
+const input = ['-reinit_filter', '0', '-framerate', String(fps), '-i', `${dir}/%04d.jpg`]
 mkdirSync(resolve(out, '..'), { recursive: true })
-execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', `${dir}/%04d.png`, '-filter_complex', filter, '-loop', '0', out])
+execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...input, '-vf', `${scale},palettegen=stats_mode=diff`, palette])
+execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...input, '-i', palette, '-lavfi', `${scale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, '-loop', '0', out])
 console.log(`${frames} frames -> ${out}`)
