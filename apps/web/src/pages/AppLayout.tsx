@@ -1,6 +1,7 @@
 import {
   ChartLine,
   Folder,
+  House,
   LayoutGrid,
   LogOut,
   Menu,
@@ -130,8 +131,13 @@ function SidebarContent({ username }: { username: string }) {
       </Link>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="pt-3">
+          <SidebarItem href="/" icon={House} active={pathname === '/'} asLink>
+            홈
+          </SidebarItem>
+        </div>
         <SidebarSection title="차트 분석">
-          <SidebarItem href="/" icon={ChartLine} active={pathname === '/'} asLink>
+          <SidebarItem href="/charts" icon={ChartLine} active={pathname === '/charts'} asLink>
             모든 차트
           </SidebarItem>
           {boards.isPending &&
