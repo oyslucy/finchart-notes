@@ -73,7 +73,7 @@ export default function NewsPage() {
   return (
     <div className="mx-auto flex max-w-[960px] flex-col gap-5 px-4 pt-6 pb-24 md:px-10 md:pt-8">
       <header className="flex flex-col gap-1">
-        <h1 className="text-[26px]">뉴스</h1>
+        <h1 className="text-[26px]">번역</h1>
         <p className="text-[14px] text-text-muted">
           뉴스 PDF를 올리면 원문과 한국어 번역을 문단별로 나란히 보여 드립니다.
         </p>

@@ -123,7 +123,7 @@ function SidebarContent({ username }: { username: string }) {
             홈
           </SidebarItem>
           <SidebarItem href="/news" icon={Newspaper} active={pathname.startsWith('/news')} asLink>
-            뉴스
+            번역
           </SidebarItem>
           <SidebarItem href="/settings" icon={Settings} active={pathname === '/settings'} asLink>
             설정

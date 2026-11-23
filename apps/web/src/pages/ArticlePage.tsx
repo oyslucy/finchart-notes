@@ -77,7 +77,7 @@ export default function ArticlePage() {
           className="-ml-1.5 inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[14px] text-text-secondary hover:bg-bg-muted hover:text-text"
         >
           <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-          뉴스
+          번역
         </Link>
         {data && (
           <div className="flex items-center gap-1">
