@@ -87,6 +87,8 @@ _MIGRATIONS: list[str] = [
     # Deleting a category keeps its articles; they become uncategorized.
     "alter table articles add column category_id text"
     " references article_categories(id) on delete set null",
+    # Set once an account has received the starter categories, so deleted ones stay gone.
+    "alter table users add column categories_seeded integer not null default 0",
 ]
 SCHEMA_VERSION = 1 + len(_MIGRATIONS)
 # Pinned cards first (most recently pinned on top), then the user's order.
@@ -677,6 +679,32 @@ def _log_translation(conn: sqlite3.Connection, owner: str, at: str) -> None:
     conn.execute("insert into translation_log (owner_id, created_at) values (?, ?)", (owner, at))
 
 
+def seed_default_categories(db: Database, names: Sequence[str]) -> int:
+    """Gives every account that has not had them yet the starter categories, skipping
+    names it already uses. Runs at startup and after signup; returns accounts seeded."""
+    if not names:
+        return 0
+    with db.connect() as conn:
+        users = [r[0] for r in conn.execute("select id from users where categories_seeded = 0")]
+        for user in users:
+            taken = {
+                r[0].casefold()
+                for r in conn.execute(
+                    "select title from article_categories where owner_id = ?", (user,)
+                )
+            }
+            for name in names:
+                if name.casefold() not in taken:
+                    conn.execute(
+                        "insert into article_categories (id, owner_id, title, created_at)"
+                        " values (?, ?, ?, ?)",
+                        (str(uuid4()), user, name, _now()),
+                    )
+                    taken.add(name.casefold())
+            conn.execute("update users set categories_seeded = 1 where id = ?", (user,))
+    return len(users)
+
+
 def _owns_category(conn: sqlite3.Connection, owner: str, category_id: str) -> bool:
     row = conn.execute(
         "select 1 from article_categories where id = ? and owner_id = ?", (category_id, owner)
@@ -712,7 +740,7 @@ class SqliteArticleCategories:
     async def list_all(self) -> list[ArticleCategory]:
         def op(conn: sqlite3.Connection) -> list[ArticleCategory]:
             rows = conn.execute(
-                "select * from article_categories where owner_id = ? order by created_at",
+                "select * from article_categories where owner_id = ? order by created_at, rowid",
                 (self._owner,),
             )
             return [_category(r) for r in rows]

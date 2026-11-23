@@ -166,6 +166,8 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 | `TELEGRAM_BOT_TOKEN` | | | BotFather 토큰. 비어 있으면 봇 기능이 꺼진다 |
 | `TELEGRAM_BOT_USERNAME` | | | 예: `FinchartNoteBot` (연결 링크에 사용) |
 | `TELEGRAM_WEBHOOK_SECRET` | | | 웹훅 검증용 무작위 문자열 (16자 이상) |
+| `DEFAULT_BOARDS` | | `반도체,IT,2차전지,바이오,금융` | 가입할 때 만드는 기본 보드 (쉼표 구분, 표시 순서) |
+| `DEFAULT_ARTICLE_CATEGORIES` | | `거시경제,반도체,IT,2차전지,바이오,금융` | 계정마다 한 번 만드는 기본 번역 카테고리. 기존 계정은 서버가 시작될 때 받는다. 지운 카테고리는 다시 생기지 않는다 |
 | `TELEGRAM_MODE` | | `webhook` | `webhook` / `polling`(로컬) / `off` |
 
 웹 빌드에는 환경변수가 필요 없다. 봇 토큰은 서버 설정(SecretStr)으로만 읽고, 웹 번들, API 응답, 로그 어디에도 나오지 않는다. Bot API 오류 메시지에서도 URL(토큰 포함)은 빼고 기록한다.

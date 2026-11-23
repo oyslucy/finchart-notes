@@ -29,7 +29,11 @@ PASSWORD = "correct-horse-1"
 
 class News:
     def __init__(self, data_dir: Path, translator: FakeTranslator | None = None, **overrides: Any):
-        options: dict[str, Any] = {"default_boards": "", **overrides}
+        options: dict[str, Any] = {
+            "default_boards": "",
+            "default_article_categories": "",
+            **overrides,
+        }
         settings = Settings(_env_file=None, data_dir=data_dir, **options)
         self.translator = translator if translator is not None else FakeTranslator()
         self.app = create_app(settings, provider=FakeProvider(), translator=self.translator)
@@ -458,3 +462,29 @@ def test_merge_keeps_page_breaks_that_start_new_paragraphs() -> None:
 
     assert [p.original for p in merged.paragraphs] == ["A.", "B."]
     assert merged.summary == first.summary
+
+
+def test_new_accounts_get_default_categories_once(tmp_path: Path) -> None:
+    news = News(tmp_path, default_article_categories="거시경제,반도체")
+    alice = news.user("alice")
+
+    first = [c["title"] for c in alice.get("/api/article-categories").json()]
+    macro = alice.get("/api/article-categories").json()[0]["id"]
+    alice.delete(f"/api/article-categories/{macro}")
+    News(tmp_path, default_article_categories="거시경제,반도체")  # restart
+
+    assert first == ["거시경제", "반도체"]
+    assert [c["title"] for c in alice.get("/api/article-categories").json()] == ["반도체"]
+
+
+def test_existing_accounts_get_default_categories_at_startup(tmp_path: Path) -> None:
+    before = News(tmp_path)
+    alice = before.user("alice")
+    alice.post("/api/article-categories", json={"title": "반도체"})
+
+    after = News(tmp_path, default_article_categories="거시경제,반도체")
+    alice = TestClient(after.app)
+    alice.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
+
+    titles = [c["title"] for c in alice.get("/api/article-categories").json()]
+    assert titles == ["반도체", "거시경제"]

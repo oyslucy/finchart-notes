@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from finchart_api.domain.boards import add_default_boards
@@ -10,7 +11,7 @@ from finchart_api.infra.accounts import (
     UsernameTakenError,
     normalize_username,
 )
-from finchart_api.infra.sqlite import SqliteBoards
+from finchart_api.infra.sqlite import SqliteBoards, seed_default_categories
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -63,6 +64,9 @@ async def signup(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     await add_default_boards(
         SqliteBoards(services.db, account.id), services.settings.default_board_names
+    )
+    await run_in_threadpool(
+        seed_default_categories, services.db, services.settings.default_article_category_names
     )
     return await _sign_in(response, services, account)
 

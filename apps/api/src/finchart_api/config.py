@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 10 * 1024 * 1024
     # Starter boards for new accounts, comma-separated, in display order.
     default_boards: str = "반도체,IT,2차전지,바이오,금융"
+    # Starter translation categories, comma-separated, in display order. Every account
+    # gets them once, existing accounts included; deleting one later keeps it deleted.
+    default_article_categories: str = "거시경제,반도체,IT,2차전지,바이오,금융"
     web_dist_dir: Path | None = None
     # Used to build links back to the web app (Telegram replies).
     public_base_url: str = "https://finchart-notes.duckdns.org"
@@ -50,6 +53,10 @@ class Settings(BaseSettings):
     @property
     def default_board_names(self) -> list[str]:
         return [n.strip() for n in self.default_boards.split(",") if n.strip()]
+
+    @property
+    def default_article_category_names(self) -> list[str]:
+        return [n.strip() for n in self.default_article_categories.split(",") if n.strip()]
 
     def is_username_allowed(self, username: str) -> bool:
         return not self.allowed_username_set or username in self.allowed_username_set

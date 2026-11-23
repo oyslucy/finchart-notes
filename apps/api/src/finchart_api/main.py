@@ -13,7 +13,7 @@ from finchart_api.http.origin import SameOriginMiddleware
 from finchart_api.http.ratelimit import RateLimiter
 from finchart_api.http.spa import SpaStaticFiles
 from finchart_api.infra.accounts import Accounts
-from finchart_api.infra.sqlite import Database
+from finchart_api.infra.sqlite import Database, seed_default_categories
 from finchart_api.infra.telegram_api import HttpTelegramClient, TelegramClient
 from finchart_api.infra.telegram_store import TelegramStore
 from finchart_api.llm.base import VisionProvider
@@ -41,6 +41,7 @@ def create_app(
     _warn_if_open_signup(settings)
     db = Database(settings.data_dir)
     db.migrate()
+    seed_default_categories(db, settings.default_article_category_names)
     provider = provider or build_vision_provider(settings)
     translator = translator or build_translator(settings)
     upload_limiter = RateLimiter(settings.rate_limit_per_minute)
