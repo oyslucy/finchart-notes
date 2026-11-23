@@ -21,6 +21,7 @@ export const router = createBrowserRouter([
       { path: 'boards/:boardId', element: <BoardPage /> },
       { path: 'boards/:boardId/cards/:cardId', element: <CardDetailPage /> },
       { path: 'news', element: <NewsPage /> },
+      { path: 'news/categories/:categoryId', element: <NewsPage /> },
       { path: 'news/:articleId', element: <ArticlePage /> },
       { path: 'settings', element: <SettingsPage /> },
     ],

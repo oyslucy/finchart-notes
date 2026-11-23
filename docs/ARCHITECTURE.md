@@ -124,8 +124,10 @@ telegram_updates     (update_id pk, received_at)   -- 웹훅 재전송 멱등성
 | PUT | `/api/boards/{id}/order` | 카드 순서 변경 (`card_ids` 배열) |
 | PATCH / DELETE | `/api/cards/{id}` | 텍스트, 메모, 고정(`pinned`) 수정 / 삭제 |
 | POST | `/api/cards/{id}/reanalyze` | 저장된 크롭 이미지로 해설만 다시 받는다. 메모와 이미지는 그대로 두고, 하루 분석 횟수에 포함된다 |
-| POST / GET | `/api/articles` | 뉴스 PDF 업로드 → `202` 후 백그라운드 번역 / 기사 목록 (`q`로 검색, 본문 제외) |
-| GET / PATCH / DELETE | `/api/articles/{id}` | 기사 (문단별 원문과 번역) / 고정(`pinned`) / 삭제 (PDF 포함). 목록은 고정한 기사가 먼저 |
+| POST / GET | `/api/articles` | 뉴스 PDF 업로드(`category_id` 폼 필드는 선택) → `202` 후 백그라운드 번역 / 기사 목록 (`q`로 검색, `category_id`로 카테고리 필터, 본문 제외) |
+| GET / PATCH / DELETE | `/api/articles/{id}` | 기사 (문단별 원문과 번역) / 고정(`pinned`), 카테고리 이동(`category_id`, `null`이면 미분류) / 삭제 (PDF 포함). 목록은 고정한 기사가 먼저 |
+| POST / GET | `/api/article-categories` | 번역 카테고리 생성 / 내 카테고리 목록 (만든 순서) |
+| PATCH / DELETE | `/api/article-categories/{id}` | 이름 수정 / 삭제 (안의 기사는 지우지 않고 미분류로 돌린다) |
 | POST | `/api/articles/{id}/retry` | 실패한 번역을 다시 시도 (하루 번역 횟수에 포함) |
 | GET | `/api/articles/{id}/pdf` | 원본 PDF (소유자만, inline) |
 | GET | `/api/articles/quota` | 오늘 번역 횟수 (`/api/quota`와 같은 형태) |

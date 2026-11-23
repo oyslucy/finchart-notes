@@ -55,6 +55,13 @@ export interface ArticleSummary {
   summary: string[]
   created_at: string
   pinned: boolean
+  category_id: string | null
+}
+
+export interface ArticleCategory {
+  id: string
+  title: string
+  created_at: string
 }
 
 export interface Paragraph {

@@ -1,5 +1,6 @@
 import type {
   Article,
+  ArticleCategory,
   ArticleSubmitResult,
   ArticleSummary,
   Board,
@@ -90,16 +91,40 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ board_id: boardId }),
     }),
-  listArticles: (q = '') =>
-    request<ArticleSummary[]>(q ? `/articles?q=${encodeURIComponent(q)}` : '/articles'),
+  listArticles: (q = '', categoryId: string | null = null) => {
+    const params = new URLSearchParams()
+    if (q) params.set('q', q)
+    if (categoryId) params.set('category_id', categoryId)
+    const search = params.toString()
+    return request<ArticleSummary[]>(search ? `/articles?${search}` : '/articles')
+  },
   getArticle: (id: string) => request<Article>(`/articles/${id}`),
-  uploadArticle: (file: File) => {
+  uploadArticle: ({ file, categoryId }: { file: File; categoryId: string | null }) => {
     const form = new FormData()
     form.append('pdf', file)
+    if (categoryId) form.append('category_id', categoryId)
     return request<ArticleSubmitResult>('/articles', { method: 'POST', body: form })
   },
   pinArticle: (id: string, pinned: boolean) =>
     request<Article>(`/articles/${id}`, { method: 'PATCH', body: JSON.stringify({ pinned }) }),
+  moveArticle: (id: string, categoryId: string | null) =>
+    request<Article>(`/articles/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ category_id: categoryId }),
+    }),
+  listArticleCategories: () => request<ArticleCategory[]>('/article-categories'),
+  createArticleCategory: (title: string) =>
+    request<ArticleCategory>('/article-categories', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    }),
+  renameArticleCategory: (id: string, title: string) =>
+    request<ArticleCategory>(`/article-categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
+  deleteArticleCategory: (id: string) =>
+    request<undefined>(`/article-categories/${id}`, { method: 'DELETE' }),
   retryArticle: (id: string) => request<Article>(`/articles/${id}/retry`, { method: 'POST' }),
   deleteArticle: (id: string) => request<undefined>(`/articles/${id}`, { method: 'DELETE' }),
   translationQuota: () => request<Quota>('/articles/quota'),

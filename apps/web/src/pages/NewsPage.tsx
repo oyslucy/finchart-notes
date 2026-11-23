@@ -1,30 +1,31 @@
-import { FileText, FileUp, LoaderCircle, Pin, PinOff, RotateCw, Search, X } from 'lucide-react'
+import { FileText, FileUp, Folder, LoaderCircle, Pin, RotateCw, Search, X } from 'lucide-react'
 import { useCallback, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, Navigate, useParams } from 'react-router'
 
 import { Icon } from '../components/ui/Icon.tsx'
-import { IconButton } from '../components/ui/IconButton.tsx'
 import { Skeleton } from '../components/ui/Skeleton.tsx'
 import { useToast } from '../components/ui/toast-context.ts'
 import { cx } from '../design/cx.ts'
 import { TranslationQuotaNote } from '../features/cards/QuotaNote.tsx'
 import { UploadZone } from '../features/cards/UploadZone.tsx'
+import { ArticleRowMenu } from '../features/news/ArticleMenus.tsx'
+import { categoryTitle, useArticleCategories } from '../features/news/categories.ts'
+import { CategoryHeader } from '../features/news/CategoryHeader.tsx'
 import {
   FAILURE_MESSAGE,
   useArticles,
   useRetryArticle,
-  useToggleArticlePin,
   useUploadArticle,
 } from '../features/news/queries.ts'
 import { errorMessage, isRetryable } from '../lib/api.ts'
-import type { ArticleSummary } from '../lib/types.ts'
+import type { ArticleCategory, ArticleSummary } from '../lib/types.ts'
 import { useDebounced } from '../lib/useDebounced.ts'
 
 const PDF = ['application/pdf']
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric' })
 
 /** Sends PDFs one after another; each returns at once and translates on the server. */
-function useNewsUploads() {
+function useNewsUploads(categoryId: string | null) {
   const upload = useUploadArticle()
   const toast = useToast()
   const [pending, setPending] = useState(0)
@@ -36,7 +37,7 @@ function useNewsUploads() {
       void files.reduce(async (previous, file) => {
         await previous
         try {
-          const { duplicate } = await upload.mutateAsync(file)
+          const { duplicate } = await upload.mutateAsync({ file, categoryId })
           if (duplicate) toast({ title: '이미 올린 PDF라 기존 번역을 불러왔습니다' })
         } catch (error) {
           toast({
@@ -57,25 +58,50 @@ function useNewsUploads() {
         }
       }, Promise.resolve())
     },
-    [upload, toast],
+    [upload, toast, categoryId],
   )
 
   return { onFiles, pending }
 }
 
+/** All articles at /news, one category's at /news/categories/:categoryId. */
 export default function NewsPage() {
+  const { categoryId = null } = useParams()
+  const categories = useArticleCategories()
+  const category = categories.data?.find((c) => c.id === categoryId)
+
+  if (categoryId && categories.isSuccess && !category) return <Navigate to="/news" replace />
+  // Keyed so the search box and upload queue start fresh in each category.
+  return <ArticleList key={categoryId ?? 'all'} categoryId={categoryId} category={category} />
+}
+
+function ArticleList({
+  categoryId,
+  category,
+}: {
+  categoryId: string | null
+  category: ArticleCategory | undefined
+}) {
   const [input, setInput] = useState('')
   const query = useDebounced(input.trim(), 250)
-  const articles = useArticles(query)
-  const { onFiles, pending } = useNewsUploads()
+  const articles = useArticles(query, categoryId)
+  const { onFiles, pending } = useNewsUploads(categoryId)
   const list = articles.data ?? []
 
   return (
     <div className="mx-auto flex max-w-[960px] flex-col gap-5 px-4 pt-6 pb-24 md:px-10 md:pt-8">
       <header className="flex flex-col gap-1">
-        <h1 className="text-[26px]">번역</h1>
+        {!categoryId ? (
+          <h1 className="text-[26px]">번역</h1>
+        ) : category ? (
+          <CategoryHeader category={category} />
+        ) : (
+          <Skeleton className="h-8 w-1/2" />
+        )}
         <p className="text-[14px] text-text-muted">
-          뉴스 PDF를 올리면 원문과 한국어 번역을 문단별로 나란히 보여 드립니다.
+          {categoryId
+            ? '여기에 올린 뉴스 PDF는 이 카테고리에 담깁니다.'
+            : '뉴스 PDF를 올리면 원문과 한국어 번역을 문단별로 나란히 보여 드립니다.'}
         </p>
       </header>
 
@@ -104,12 +130,16 @@ export default function NewsPage() {
         </div>
       ) : list.length === 0 ? (
         <p className="py-16 text-center text-[14px] text-text-muted">
-          {query ? '검색 결과가 없습니다.' : '아직 기사가 없습니다. 뉴스 PDF를 올려 보세요.'}
+          {query
+            ? '검색 결과가 없습니다.'
+            : categoryId
+              ? '이 카테고리에 기사가 없습니다. 뉴스 PDF를 올리거나 다른 기사를 옮겨 오세요.'
+              : '아직 기사가 없습니다. 뉴스 PDF를 올려 보세요.'}
         </p>
       ) : (
         <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
           {list.map((article) => (
-            <ArticleRow key={article.id} article={article} />
+            <ArticleRow key={article.id} article={article} showCategory={!categoryId} />
           ))}
         </ul>
       )}
@@ -117,7 +147,9 @@ export default function NewsPage() {
   )
 }
 
-function ArticleRow({ article }: { article: ArticleSummary }) {
+function ArticleRow({ article, showCategory }: { article: ArticleSummary; showCategory: boolean }) {
+  const categories = useArticleCategories()
+  const inCategory = showCategory ? categoryTitle(categories.data, article.category_id) : null
   const meta = [
     article.source,
     article.published ?? dateFormat.format(new Date(article.created_at)),
@@ -142,26 +174,19 @@ function ArticleRow({ article }: { article: ArticleSummary }) {
         {article.status === 'failed' && (
           <p className="text-[13px] text-danger">{FAILURE_MESSAGE[article.error ?? 'failed']}</p>
         )}
-        <p className="text-[12px] text-text-faint tabular">{meta.join(' · ')}</p>
+        <p className="flex items-center gap-2 text-[12px] text-text-faint tabular">
+          {inCategory && (
+            <span className="inline-flex max-w-[160px] items-center gap-1 rounded-sm bg-bg-muted px-1.5 py-px text-text-muted">
+              <Folder size={12} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{inCategory}</span>
+            </span>
+          )}
+          <span className="min-w-0 truncate">{meta.join(' · ')}</span>
+        </p>
       </div>
       <ArticleStatus article={article} />
-      <PinButton article={article} />
+      <ArticleRowMenu article={article} />
     </li>
-  )
-}
-
-function PinButton({ article }: { article: ArticleSummary }) {
-  const { toggle, pending } = useToggleArticlePin(article)
-  return (
-    <IconButton
-      icon={article.pinned ? PinOff : Pin}
-      label={article.pinned ? '고정 해제' : '맨 위에 고정'}
-      size="sm"
-      disabled={pending}
-      onClick={toggle}
-      // Above the row's stretched link; on desktop it shows on hover, phones always show it
-      className="relative z-10 -my-1 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-    />
   )
 }
 

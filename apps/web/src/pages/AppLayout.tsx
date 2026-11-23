@@ -1,4 +1,4 @@
-import { House, LayoutGrid, LogOut, Menu, Newspaper, Plus, Settings, X } from 'lucide-react'
+import { Folder, House, LayoutGrid, LogOut, Menu, Newspaper, Plus, Settings, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useState, type SyntheticEvent } from 'react'
@@ -13,6 +13,7 @@ import { useToast } from '../components/ui/toast-context.ts'
 import { durations, easeOut, fade } from '../design/motion.ts'
 import { useMe, useSignOut } from '../features/auth/session.ts'
 import { useBoards, useCreateBoard } from '../features/boards/queries.ts'
+import { useArticleCategories, useCreateArticleCategory } from '../features/news/categories.ts'
 import { CardDragProvider } from '../features/cards/CardDragProvider.tsx'
 import { MoveDock } from '../features/cards/MoveDock.tsx'
 import { useBoardDrop } from '../features/cards/useBoardDrop.ts'
@@ -82,7 +83,7 @@ function MobileBar({ username }: { username: string }) {
                 >
                   <DialogPrimitive.Title className="sr-only">메뉴</DialogPrimitive.Title>
                   <DialogPrimitive.Description className="sr-only">
-                    보드를 고르거나 새로 만듭니다.
+                    보드나 번역 카테고리를 고르거나 새로 만듭니다.
                   </DialogPrimitive.Description>
                   <DialogPrimitive.Close asChild>
                     <IconButton
@@ -110,6 +111,7 @@ function SidebarContent({ username }: { username: string }) {
   const boards = useBoards()
   const [creating, setCreating] = useState(false)
   const signOut = useSignOut()
+  const inCategory = pathname.startsWith('/news/categories/')
 
   return (
     <>
@@ -122,7 +124,12 @@ function SidebarContent({ username }: { username: string }) {
           <SidebarItem href="/" icon={House} active={pathname === '/'} asLink>
             홈
           </SidebarItem>
-          <SidebarItem href="/news" icon={Newspaper} active={pathname.startsWith('/news')} asLink>
+          <SidebarItem
+            href="/news"
+            icon={Newspaper}
+            active={pathname.startsWith('/news') && !inCategory}
+            asLink
+          >
             번역
           </SidebarItem>
           <SidebarItem href="/settings" icon={Settings} active={pathname === '/settings'} asLink>
@@ -142,17 +149,15 @@ function SidebarContent({ username }: { username: string }) {
               }}
             />
           ) : (
-            <button
-              type="button"
+            <AddButton
+              label="새 보드"
               onClick={() => {
                 setCreating(true)
               }}
-              className="flex h-[30px] items-center gap-2 rounded-md px-2 text-[14px] text-text-faint transition-colors duration-150 hover:bg-bg-muted hover:text-text"
-            >
-              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />새 보드
-            </button>
+            />
           )}
         </SidebarSection>
+        <CategorySection pathname={pathname} />
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-border px-2 pt-2.5">
@@ -167,6 +172,58 @@ function SidebarContent({ username }: { username: string }) {
         />
       </div>
     </>
+  )
+}
+
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-[30px] items-center gap-2 rounded-md px-2 text-[14px] text-text-faint transition-colors duration-150 hover:bg-bg-muted hover:text-text"
+    >
+      <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+      {label}
+    </button>
+  )
+}
+
+function CategorySection({ pathname }: { pathname: string }) {
+  const categories = useArticleCategories()
+  const [creating, setCreating] = useState(false)
+
+  return (
+    <SidebarSection title="번역 카테고리">
+      {categories.isPending && [0, 1].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-4" />)}
+      {categories.data?.map((category) => {
+        const href = `/news/categories/${category.id}`
+        return (
+          <SidebarItem
+            key={category.id}
+            href={href}
+            icon={Folder}
+            active={pathname === href}
+            asLink
+          >
+            {category.title}
+          </SidebarItem>
+        )
+      })}
+      {creating ? (
+        <NewCategoryForm
+          onDone={() => {
+            setCreating(false)
+          }}
+        />
+      ) : (
+        <AddButton
+          label="새 카테고리"
+          onClick={() => {
+            setCreating(true)
+          }}
+        />
+      )}
+    </SidebarSection>
   )
 }
 
@@ -191,38 +248,83 @@ function BoardNavItem({ board, active }: { board: Board; active: boolean }) {
 }
 
 function NewBoardForm({ onDone }: { onDone: () => void }) {
-  const [title, setTitle] = useState('')
   const create = useCreateBoard()
   const navigate = useNavigate()
+  return (
+    <NewNameForm
+      noun="보드"
+      pending={create.isPending}
+      onDone={onDone}
+      onSubmit={(title, fail) => {
+        create.mutate(title, {
+          onSuccess: (board) => {
+            onDone()
+            void navigate(`/boards/${board.id}`)
+          },
+          onError: fail,
+        })
+      }}
+    />
+  )
+}
+
+function NewCategoryForm({ onDone }: { onDone: () => void }) {
+  const create = useCreateArticleCategory()
+  const navigate = useNavigate()
+  return (
+    <NewNameForm
+      noun="카테고리"
+      pending={create.isPending}
+      onDone={onDone}
+      onSubmit={(title, fail) => {
+        create.mutate(title, {
+          onSuccess: (category) => {
+            onDone()
+            void navigate(`/news/categories/${category.id}`)
+          },
+          onError: fail,
+        })
+      }}
+    />
+  )
+}
+
+/** Inline name input for a new board or category; Escape or an empty blur cancels. */
+function NewNameForm({
+  noun,
+  pending,
+  onDone,
+  onSubmit,
+}: {
+  noun: string
+  pending: boolean
+  onDone: () => void
+  onSubmit: (title: string, fail: (error: unknown) => void) => void
+}) {
+  const [title, setTitle] = useState('')
   const toast = useToast()
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!title.trim()) return
-    create.mutate(title.trim(), {
-      onSuccess: (board) => {
-        onDone()
-        void navigate(`/boards/${board.id}`)
-      },
-      onError: (error) => {
-        toast({
-          title: '보드를 만들지 못했습니다',
-          description: errorMessage(error),
-          tone: 'danger',
-        })
-      },
+    onSubmit(title.trim(), (error) => {
+      toast({
+        title: `${noun}를 만들지 못했습니다`,
+        description: errorMessage(error),
+        tone: 'danger',
+      })
     })
   }
 
   return (
     <form onSubmit={submit} className="px-1 py-1">
       <Input
-        aria-label="새 보드 이름"
+        aria-label={`새 ${noun} 이름`}
         autoFocus
         value={title}
-        placeholder="보드 이름"
+        placeholder={`${noun} 이름`}
         className="h-8"
-        disabled={create.isPending}
+        disabled={pending}
         onChange={(e) => {
           setTitle(e.target.value)
         }}

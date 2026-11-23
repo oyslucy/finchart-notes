@@ -18,6 +18,8 @@ import { IconButton } from '../components/ui/IconButton.tsx'
 import { Skeleton } from '../components/ui/Skeleton.tsx'
 import { useToast } from '../components/ui/toast-context.ts'
 import { cx } from '../design/cx.ts'
+import { CategoryPicker } from '../features/news/ArticleMenus.tsx'
+import { categoryTitle, useArticleCategories } from '../features/news/categories.ts'
 import {
   FAILURE_MESSAGE,
   useArticle,
@@ -63,24 +65,30 @@ function readView(): View {
 export default function ArticlePage() {
   const { articleId = '' } = useParams()
   const article = useArticle(articleId)
+  const categories = useArticleCategories()
   const [deleteOpen, setDeleteOpen] = useState(false)
 
   if (article.error instanceof ApiError && article.error.status === 404)
     return <Navigate to="/news" replace />
 
   const data = article.data
+  const categoryId = data?.category_id ?? null
+  const category = categoryTitle(categories.data, categoryId)
+  // Back to the category the article sits in, or to all articles.
+  const back = category && categoryId ? `/news/categories/${categoryId}` : '/news'
   return (
     <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-4 pt-5 pb-24 md:px-8">
       <nav className="flex items-center justify-between gap-2">
         <Link
-          to="/news"
-          className="-ml-1.5 inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[14px] text-text-secondary hover:bg-bg-muted hover:text-text"
+          to={back}
+          className="-ml-1.5 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[14px] text-text-secondary hover:bg-bg-muted hover:text-text"
         >
-          <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-          번역
+          <ArrowLeft size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{category ?? '번역'}</span>
         </Link>
         {data && (
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
+            <CategoryPicker article={data} />
             <a
               href={data.pdf_url}
               target="_blank"
@@ -385,7 +393,9 @@ function DeleteArticleDialog({
               remove.mutate(article.id, {
                 onSuccess: () => {
                   onOpenChange(false)
-                  void navigate('/news')
+                  void navigate(
+                    article.category_id ? `/news/categories/${article.category_id}` : '/news',
+                  )
                 },
                 onError: (error) => {
                   toast({

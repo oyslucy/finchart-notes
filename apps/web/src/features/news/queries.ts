@@ -6,7 +6,7 @@ import type { Article, ArticleSummary } from '../../lib/types.ts'
 
 export const articleKeys = {
   all: ['articles'] as const,
-  list: (q: string) => ['articles', 'list', q] as const,
+  list: (q: string, categoryId: string | null) => ['articles', 'list', q, categoryId] as const,
   one: (id: string) => ['articles', 'one', id] as const,
   quota: ['articles', 'quota'] as const,
 }
@@ -14,10 +14,10 @@ export const articleKeys = {
 // Translation runs on the server after the upload returns; poll until it settles.
 const POLL_MS = 3000
 
-export function useArticles(query = '') {
+export function useArticles(query = '', categoryId: string | null = null) {
   return useQuery({
-    queryKey: articleKeys.list(query),
-    queryFn: () => api.listArticles(query),
+    queryKey: articleKeys.list(query, categoryId),
+    queryFn: () => api.listArticles(query, categoryId),
     placeholderData: (previous) => previous,
     refetchInterval: (q) =>
       q.state.data?.some((a: ArticleSummary) => a.status === 'pending') ? POLL_MS : false,
@@ -91,6 +91,17 @@ export function useToggleArticlePin(article: ArticleSummary) {
     },
     pending: pin.isPending,
   }
+}
+
+export function useMoveArticle() {
+  const settle = useSettle()
+  return useMutation({
+    mutationFn: ({ id, categoryId }: { id: string; categoryId: string | null }) =>
+      api.moveArticle(id, categoryId),
+    onSuccess: (article) => {
+      settle(article)
+    },
+  })
 }
 
 export function useDeleteArticle() {
