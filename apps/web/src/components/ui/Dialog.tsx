@@ -31,10 +31,14 @@ export function Dialog({
       <AnimatePresence>
         {open && (
           <Primitive.Portal forceMount>
+            {/* Exit animations keep it mounted for a moment; printing must not catch it. */}
             <Primitive.Overlay asChild forceMount>
-              <motion.div className="fixed inset-0 z-40 bg-overlay" {...fade} />
+              <motion.div data-print-hide className="fixed inset-0 z-40 bg-overlay" {...fade} />
             </Primitive.Overlay>
-            <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
+            <div
+              data-print-hide
+              className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4"
+            >
               <Primitive.Content asChild forceMount>
                 <motion.div
                   className={cx(
