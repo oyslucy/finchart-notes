@@ -21,7 +21,7 @@ import { ExportDialog, type ExportSelection } from '../features/cards/ExportDial
 import { PrintBoard } from '../features/cards/PrintBoard.tsx'
 import { UploadZone } from '../features/cards/UploadZone.tsx'
 import { uploadFailed } from '../features/cards/uploadToast.ts'
-import { exportPdf } from '../features/cards/print.ts'
+import { exportPdf } from '../lib/print.ts'
 import { cx } from '../design/cx.ts'
 import { errorMessage } from '../lib/api.ts'
 import type { Board } from '../lib/types.ts'
