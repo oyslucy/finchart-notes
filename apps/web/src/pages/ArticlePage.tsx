@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 
 import { Button } from '../components/ui/Button.tsx'
@@ -22,6 +23,7 @@ import { Skeleton } from '../components/ui/Skeleton.tsx'
 import { useToast } from '../components/ui/toast-context.ts'
 import { cx } from '../design/cx.ts'
 import { ArticleChatPanel } from '../features/news/ArticleChatPanel.tsx'
+import { ArticleExportButton } from '../features/news/ArticleExportButton.tsx'
 import { CategoryPicker } from '../features/news/ArticleMenus.tsx'
 import { categoryTitle, useArticleCategories } from '../features/news/categories.ts'
 import {
@@ -31,9 +33,11 @@ import {
   useRetryArticle,
   useToggleArticlePin,
 } from '../features/news/queries.ts'
+import { PrintArticle, type PrintLayout } from '../features/news/PrintArticle.tsx'
 import { ShareDialog } from '../features/share/ShareDialog.tsx'
 import { articleShare } from '../features/share/shareText.ts'
 import { ApiError, errorMessage } from '../lib/api.ts'
+import { exportPdf } from '../lib/print.ts'
 import type { Article, Paragraph } from '../lib/types.ts'
 
 type View = 'both' | 'translated' | 'original'
@@ -75,6 +79,7 @@ export default function ArticlePage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
+  const [printLayout, setPrintLayout] = useState<PrintLayout>('both')
   const toggle = (index: number) => {
     setSelected((s) =>
       s.includes(index) ? s.filter((i) => i !== index) : [...s, index].sort((a, b) => a - b),
@@ -90,9 +95,17 @@ export default function ArticlePage() {
   // Back to the category the article sits in, or to all articles.
   const back = category && categoryId ? `/news/categories/${categoryId}` : '/news'
   const chatting = chatOpen && data?.status === 'done'
+  const exportArticle = (article: Article, layout: PrintLayout) => {
+    // Render the chosen layout before the print dialog snapshots the page.
+    flushSync(() => {
+      setPrintLayout(layout)
+    })
+    exportPdf(article.title_ko ?? article.title ?? article.filename)
+  }
   return (
-    <div className={cx(chatting && 'pb-[62dvh] md:mr-[400px] md:pb-0')}>
-      <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-4 pt-5 pb-24 md:px-8">
+    <div className={cx(chatting && 'pb-[62dvh] md:mr-[400px] md:pb-0', 'print:m-0 print:p-0')}>
+      {data?.status === 'done' && <PrintArticle article={data} layout={printLayout} />}
+      <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-4 pt-5 pb-24 md:px-8 print:hidden">
         <nav className="flex items-center justify-between gap-2">
           <Link
             to={back}
@@ -125,6 +138,14 @@ export default function ArticlePage() {
                 <ExternalLink size={14} aria-hidden="true" />
                 원본 PDF
               </a>
+              {data.status === 'done' && (
+                <ArticleExportButton
+                  article={data}
+                  onExport={(layout) => {
+                    exportArticle(data, layout)
+                  }}
+                />
+              )}
               <ArticlePinButton article={data} />
               {data.status === 'done' && <ArticleShareButton article={data} />}
               <IconButton

@@ -47,6 +47,7 @@ export function ArticleChatPanel(props: ChatPanelProps) {
     <aside
       aria-label="번역 도우미"
       // Phones: the lower part of the screen, so paragraphs stay visible to pick above it.
+      data-print-hide
       className="fixed inset-x-0 bottom-0 z-40 flex h-[62dvh] flex-col rounded-t-xl border-t border-border bg-surface shadow-pop md:inset-y-0 md:right-0 md:left-auto md:h-auto md:w-[400px] md:rounded-none md:border-t-0 md:border-l"
     >
       <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">

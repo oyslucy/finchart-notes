@@ -183,6 +183,10 @@
     height: 100%;
   }
 
+  .print-avoid-break {
+    break-inside: avoid;
+  }
+
   .print-card__image img {
     max-width: 100%;
     max-height: 100%;
