@@ -26,6 +26,7 @@ Oracle Cloud Always Free VM (VM.Standard.E2.1.Micro, RAM 1 GB)
 - 외부 서비스는 Claude API(차트 분석, 뉴스 번역), Telegram(선택), Oracle(VM, Object Storage)이다. Gemini는 `LLM_PROVIDER=gemini`일 때만 쓴다. 프론트, API, DB, 이미지, 로그인이 모두 VM 하나 안에 있다.
 - 프론트와 API는 같은 도메인을 쓴다. CORS가 없고, 세션 쿠키는 `SameSite=Lax`이며, 상태를 바꾸는 요청은 Origin 검사를 거친다.
 - PDF는 브라우저에서 인쇄용 CSS로 만든다(`PrintBoard`). A4 한 장마다 보드 제목, 날짜, 쪽 번호와 카드 2장(차트 왼쪽, 해설 오른쪽)을 넣는다. 1 GB VM에서는 서버 렌더러를 쓰지 않는다.
+- 번역한 기사도 같은 방식으로 PDF로 내보낸다(`PrintArticle`). 원문+번역(문단마다 나란히), 번역만, 원문만 중에서 고르고, 쪽 수는 글 길이를 따른다. 원문과 번역이 한 행인 문단은 쪽 경계에서 나누지 않는다.
 
 ## 요청 흐름: 카드 생성
 
